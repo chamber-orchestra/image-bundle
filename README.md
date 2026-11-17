@@ -7,7 +7,7 @@
 [![Total Downloads](https://img.shields.io/packagist/dt/chamber-orchestra/image-bundle.svg)](https://packagist.org/packages/chamber-orchestra/image-bundle)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![PHP 8.5+](https://img.shields.io/badge/PHP-8.5%2B-777BB4.svg)](https://www.php.net/)
-[![Symfony 8.0](https://img.shields.io/badge/Symfony-8.0-000000.svg)](https://symfony.com/)
+[![Symfony 8.2](https://img.shields.io/badge/Symfony-8.2-000000.svg)](https://symfony.com/)
 
 **On-demand image processing, resizing, AVIF/WebP conversion, and caching for Symfony 8.**
 

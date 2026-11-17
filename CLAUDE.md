@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A Symfony bundle for on-demand image processing, caching, and serving. Modelled after LiipImagineBundle. Processes images through named filter pipelines (chains of processors and post-processors), caches results to the filesystem, and serves them via a controller that redirects to the cached URL.
 
 **Package:** `chamber-orchestra/image-bundle`
-**Requirements:** PHP ^8.5, `imagine/imagine`, Symfony 8.1 components, `ext-exif`, `chamber-orchestra/file-bundle` `~8.1.5`
+**Requirements:** PHP ^8.5, `imagine/imagine`, Symfony 8.2 components, `ext-exif`, `chamber-orchestra/file-bundle` `~8.1.5`
 **Namespace:** `ChamberOrchestra\ImageBundle` (PSR-4 from `src/`)
 **Bundle class:** `ChamberOrchestraImageBundle`
 
@@ -101,7 +101,7 @@ Config tree under `chamber_orchestra_image`:
 
 ## Dependencies
 
-- Requires PHP 8.5, `ext-exif`, `imagine/imagine`, `chamber-orchestra/file-bundle` `~8.1.5` (the s3 resolver uses its `S3RedirectGuard`), Symfony 8.1 components (`config`, `dependency-injection`, `filesystem`, `http-foundation`, `http-kernel`, `mime`, `options-resolver`, `process`, `routing`), `psr/cache`
+- Requires PHP 8.5, `ext-exif`, `imagine/imagine`, `chamber-orchestra/file-bundle` `~8.1.5` (the s3 resolver uses its `S3RedirectGuard`), Symfony 8.2 components (`config`, `dependency-injection`, `filesystem`, `http-foundation`, `http-kernel`, `mime`, `options-resolver`, `process`, `routing`), `psr/cache`
 - Dev: PHPUnit 13, `php-cs-fixer`, `psr/log`, `twig/twig`
 - Main branch is `main`
 

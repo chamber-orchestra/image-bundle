@@ -68,32 +68,32 @@
   "require": {
     "php": "^8.5",
     "ext-exif": "*",
-    "chamber-orchestra/file-bundle": "~8.1.5",
+    "chamber-orchestra/file-bundle": "8.2.*",
     "imagine/imagine": "^1.5",
     "psr/cache": "^3.0",
-    "symfony/config": "8.1.*",
-    "symfony/dependency-injection": "8.1.*",
-    "symfony/filesystem": "8.1.*",
-    "symfony/http-foundation": "8.1.*",
-    "symfony/http-kernel": "8.1.*",
-    "symfony/mime": "8.1.*",
-    "symfony/options-resolver": "8.1.*",
-    "symfony/process": "8.1.*",
-    "symfony/routing": "8.1.*"
+    "symfony/config": "8.2.*",
+    "symfony/dependency-injection": "8.2.*",
+    "symfony/filesystem": "8.2.*",
+    "symfony/http-foundation": "8.2.*",
+    "symfony/http-kernel": "8.2.*",
+    "symfony/mime": "8.2.*",
+    "symfony/options-resolver": "8.2.*",
+    "symfony/process": "8.2.*",
+    "symfony/routing": "8.2.*"
   },
   "require-dev": {
     "ext-gd": "*",
     "ext-gmagick": "*",
     "ext-imagick": "*",
     "aws/aws-sdk-php": "^3.395",
-    "chamber-orchestra/view-bundle": "8.1.*",
+    "chamber-orchestra/view-bundle": "8.2.*",
     "friendsofphp/php-cs-fixer": "^3.95",
     "phpstan/phpstan": "^2.2",
     "phpunit/phpunit": "^13.3",
     "psr/log": "^3.0",
-    "symfony/lock": "^8.1",
-    "symfony/messenger": "^8.1",
-    "symfony/serializer": "8.1.*",
+    "symfony/lock": "^8.2",
+    "symfony/messenger": "^8.2",
+    "symfony/serializer": "8.2.*",
     "twig/twig": "^3.29",
     "vincentlanglet/twig-cs-fixer": "^4.1"
   },
@@ -122,7 +122,7 @@
       "Tests\\": "tests/"
     }
   },
-  "minimum-stability": "stable",
+  "minimum-stability": "beta",
   "config": {
     "sort-packages": true,
     "allow-plugins": {
@@ -136,5 +136,6 @@
     "cs-check": "vendor/bin/php-cs-fixer fix --dry-run --diff",
     "twig-lint": "vendor/bin/twig-cs-fixer lint src/Resources/views --no-cache",
     "twig-fix": "vendor/bin/twig-cs-fixer lint src/Resources/views --fix --no-cache"
-  }
+  },
+  "prefer-stable": true
 }
