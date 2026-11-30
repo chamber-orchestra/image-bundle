@@ -78,7 +78,7 @@
     "symfony/http-kernel": "8.1.*",
     "symfony/mime": "8.1.*",
     "symfony/options-resolver": "8.1.*",
-    "symfony/process": "8.1.*",
+    "symfony/process": "8.2.*",
     "symfony/routing": "8.1.*"
   },
   "require-dev": {
