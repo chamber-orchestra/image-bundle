@@ -14,7 +14,7 @@ namespace Tests\Unit\Binary\Loader;
 use ChamberOrchestra\FileBundle\Storage\StorageInterface;
 use ChamberOrchestra\ImageBundle\Binary\Loader\S3Loader;
 use ChamberOrchestra\ImageBundle\Exception\NotLoadableException;
-use ChamberOrchestra\ImageBundle\Model\Binary;
+use ChamberOrchestra\ImageBundle\Model\TemporaryFileBinary;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -48,7 +48,7 @@ class S3LoaderTest extends TestCase
 
         $binary = $this->makeLoader()->find('scores/moonlight_sonata.jpg');
 
-        self::assertInstanceOf(Binary::class, $binary);
+        self::assertInstanceOf(TemporaryFileBinary::class, $binary);
         self::assertSame('fake-image-content', $binary->getContent());
         self::assertSame('image/jpeg', $binary->getMimeType());
         self::assertSame('jpeg', $binary->getFormat());
@@ -116,7 +116,7 @@ class S3LoaderTest extends TestCase
     }
 
     #[Test]
-    public function findCleansTempFileAfterRead(): void
+    public function findCleansTempFileWhenTheBinaryIsReleased(): void
     {
         $capturedTempFile = null;
 
@@ -129,9 +129,10 @@ class S3LoaderTest extends TestCase
         $this->mimeTypes->method('guessMimeType')->willReturn('image/jpeg');
         $this->mimeTypes->method('getExtensions')->willReturn(['jpeg']);
 
-        $this->makeLoader()->find('scores/nocturne.jpg');
+        $binary = $this->makeLoader()->find('scores/nocturne.jpg');
 
-        self::assertNotNull($capturedTempFile);
+        self::assertFileExists($capturedTempFile);
+        unset($binary);
         self::assertFileDoesNotExist($capturedTempFile);
     }
 

@@ -16,8 +16,8 @@ use ChamberOrchestra\ImageBundle\Binary\FileBinaryInterface;
 use ChamberOrchestra\ImageBundle\Exception\ExceptionInterface;
 use ChamberOrchestra\ImageBundle\Exception\NotLoadableException;
 use ChamberOrchestra\ImageBundle\Exception\SourceLimitExceededException;
+use ChamberOrchestra\ImageBundle\Model\SourceFileResponse;
 use ChamberOrchestra\ImageBundle\Service\FilterService;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
@@ -75,7 +75,7 @@ trait ImageControllerTrait
         $headers = ['Content-Type' => $binary->getMimeType(), 'Cache-Control' => 'private, no-store'];
 
         if ($binary instanceof FileBinaryInterface) {
-            $response = new BinaryFileResponse($binary->getPath());
+            $response = new SourceFileResponse($binary);
             $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_INLINE);
             $response->headers->add($headers);
 

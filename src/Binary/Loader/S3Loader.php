@@ -14,7 +14,7 @@ namespace ChamberOrchestra\ImageBundle\Binary\Loader;
 use ChamberOrchestra\FileBundle\Storage\StorageInterface;
 use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
 use ChamberOrchestra\ImageBundle\Exception\NotLoadableException;
-use ChamberOrchestra\ImageBundle\Model\Binary;
+use ChamberOrchestra\ImageBundle\Model\TemporaryFileBinary;
 use Symfony\Component\Mime\MimeTypesInterface;
 
 class S3Loader extends AbstractLoader implements LoaderInterface
@@ -31,16 +31,10 @@ class S3Loader extends AbstractLoader implements LoaderInterface
         $tempFile = \sys_get_temp_dir().'/'.\uniqid('co_image_s3_', true);
 
         try {
-            $this->storage->download($path, $tempFile);
-        } catch (\Throwable $e) {
-            throw new NotLoadableException(\sprintf('Source image "%s" could not be loaded from S3 storage: %s', $path, $e->getMessage()), 0, $e);
-        }
-
-        try {
-            $content = \file_get_contents($tempFile);
-
-            if (false === $content) {
-                throw new NotLoadableException(\sprintf('Failed to read downloaded S3 file for path "%s".', $path));
+            try {
+                $this->storage->download($path, $tempFile);
+            } catch (\Throwable $e) {
+                throw new NotLoadableException(\sprintf('Source image "%s" could not be loaded from S3 storage: %s', $path, $e->getMessage()), 0, $e);
             }
 
             $mime = $this->mimeTypes->guessMimeType($tempFile);
@@ -49,13 +43,14 @@ class S3Loader extends AbstractLoader implements LoaderInterface
                 throw new NotLoadableException(\sprintf('Could not determine MIME type for source image "%s".', $path));
             }
 
-            $extensions = $this->mimeTypes->getExtensions($mime);
-
-            return new Binary($content, $mime, $extensions[0] ?? null);
-        } finally {
-            if (\file_exists($tempFile)) {
-                \unlink($tempFile);
+            // The image backend opens the temporary file by path; its lifetime is owned by the binary.
+            return new TemporaryFileBinary($tempFile, $mime, $this->mimeTypes->getExtensions($mime)[0] ?? null);
+        } catch (\Throwable $e) {
+            if (\is_file($tempFile)) {
+                @\unlink($tempFile);
             }
+
+            throw $e;
         }
     }
 }
