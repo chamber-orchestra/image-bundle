@@ -18,45 +18,119 @@ use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 use Imagine\Image\ImagineInterface;
 
 /**
- * Rejects sources of a non-allowed format (by signature) and oversized sources before the image backend decodes them: byte size, declared pixels
- * (width x height x frames) and frame count are read from the container headers only. 0 disables a limit.
+ * Rejects sources of a non-allowed format (by content, never by extension or MIME type) and oversized or structurally
+ * unsafe sources before the image backend decodes them: byte size, declared pixels (width x height x frames) and frame
+ * count are read from the container headers only (PNG, JPEG, WebP, GIF), from the ispe boxes (AVIF, HEIC) or from the
+ * width/height/viewBox of a validated SVG. 0 disables a limit (the structural checks of AVIF, HEIC and SVG always run).
  */
 readonly class SourceLimits
 {
+    private const DEFAULT_BYTES = 52_428_800;
+
     /**
-     * @param array{memory?: ?int, map?: ?int, area?: ?int, disk?: ?int} $imagick ImageMagick resource limits (bytes / pixels), null = leave the policy value
-     * @param list<string>                                               $formats allowed source formats: png, webp, jpeg, gif
+     * @param array{memory?: ?int, map?: ?int, area?: ?int, disk?: ?int} $imagick     ImageMagick resource limits (bytes / pixels), null = leave the policy value
+     * @param list<string>                                               $formats     allowed source formats: png, webp, jpeg, svg, avif, heic, gif
+     * @param int                                                        $maxSvgBytes byte limit of an SVG source (it is parsed in memory); 0 = use $maxBytes, or 50 MiB when that is 0 too
      */
     public function __construct(
-        private int $maxBytes = 52_428_800,
+        private int $maxBytes = self::DEFAULT_BYTES,
         private int $maxPixels = 100_000_000,
         private int $maxFrames = 100,
         private array $imagick = [],
-        private array $formats = ['png', 'webp', 'jpeg'],
+        private array $formats = ['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'],
+        private int $maxSvgBytes = 1_048_576,
     ) {
     }
 
     /**
+     * @return ?string for an SVG: the validated document that must be decoded instead of the original bytes; null otherwise
+     *
      * @throws UnsupportedSourceFormatException
      * @throws SourceLimitExceededException
      */
-    public function assertAcceptable(BinaryInterface $binary): void
+    public function assertAcceptable(BinaryInterface $binary): ?string
     {
         $file = $binary instanceof FileBinaryInterface ? $binary->getPath() : null;
         $content = null === $file ? $binary->getContent() : null;
 
-        $type = $this->assertAllowedFormat($file, $content);
-
-        $bytes = null !== $file ? (int) @\filesize($file) : \strlen((string) $content);
-        if ($this->maxBytes > 0 && $bytes > $this->maxBytes) {
-            throw new SourceLimitExceededException(\sprintf('Source image is %d bytes, the limit is %d.', $bytes, $this->maxBytes));
+        $handle = null !== $file ? @\fopen($file, 'rb') : null;
+        if (null !== $file && false === $handle) {
+            throw new UnsupportedSourceFormatException('Source image format is not allowed.');
         }
+        if (null !== $handle) {
+            $size = (int) @\filesize($file);
+            $read = static function (int $offset, int $length) use ($handle): string {
+                \fseek($handle, $offset);
+
+                return $length > 0 ? (string) \fread($handle, $length) : '';
+            };
+        } else {
+            $size = \strlen((string) $content);
+            $read = static fn (int $offset, int $length): string => \substr((string) $content, $offset, $length);
+        }
+
+        try {
+            return $this->check($read, $size, $file);
+        } finally {
+            if (null !== $handle) {
+                \fclose($handle);
+            }
+        }
+    }
+
+    /**
+     * @param \Closure(int, int): string $read
+     */
+    private function check(\Closure $read, int $size, ?string $file): ?string
+    {
+        $format = $this->detectFormat($read, $size);
+
+        if ('svg' === $format) {
+            $limit = $this->maxSvgBytes > 0 ? $this->maxSvgBytes : ($this->maxBytes > 0 ? $this->maxBytes : self::DEFAULT_BYTES); // parsed in memory: always bounded
+            if ($size > $limit) {
+                throw new SourceLimitExceededException(\sprintf('Source image is %d bytes, the limit is %d.', $size, $limit));
+            }
+        }
+        if ($this->maxBytes > 0 && $size > $this->maxBytes) {
+            throw new SourceLimitExceededException(\sprintf('Source image is %d bytes, the limit is %d.', $size, $this->maxBytes));
+        }
+
+        if ('svg' === $format) {
+            [$clean, $dimensions] = SvgInspector::inspect($read(0, $size));
+            $this->assertPixels($dimensions, 1);
+
+            return $clean;
+        }
+
+        if ('avif' === $format || 'heic' === $format) {
+            $dimensions = IsoBmffInspector::dimensions($read, $size);
+            // AVIF: PHP's own reader (where it exists) may only raise the figure, never lower it
+            $info = 'avif' === $format ? (null !== $file ? @\getimagesize($file) : @\getimagesizefromstring($read(0, $size))) : false;
+            if (\is_array($info)) {
+                if (\IMAGETYPE_AVIF !== $info[2]) {
+                    throw new SourceLimitExceededException('Source image header does not match its signature.');
+                }
+                if ($info[0] * $info[1] > $dimensions[0] * $dimensions[1]) {
+                    $dimensions = [$info[0], $info[1]];
+                }
+            }
+            $this->assertPixels([(float) $dimensions[0], (float) $dimensions[1]], 1);
+
+            return null;
+        }
+
+        $type = match ($format) {
+            'png' => \IMAGETYPE_PNG,
+            'jpeg' => \IMAGETYPE_JPEG,
+            'webp' => \IMAGETYPE_WEBP,
+            default => \IMAGETYPE_GIF,
+        };
 
         if ($this->maxPixels <= 0 && $this->maxFrames <= 0) {
-            return;
+            return null;
         }
 
-        $info = null !== $file ? @\getimagesize($file) : @\getimagesizefromstring((string) $content);
+        $info = null !== $file ? @\getimagesize($file) : @\getimagesizefromstring($read(0, $size));
         if (false === $info || $info[0] < 1 || $info[1] < 1) {
             throw new SourceLimitExceededException('Source image dimensions could not be determined from its header.');
         }
@@ -65,48 +139,60 @@ readonly class SourceLimits
             throw new SourceLimitExceededException('Source image header does not match its signature.');
         }
 
-        $frames = $this->countFrames($file, $content, $type, $this->maxFrames > 0 ? $this->maxFrames : \PHP_INT_MAX);
+        $frames = $this->countFrames($read, $size, $type, $this->maxFrames > 0 ? $this->maxFrames : \PHP_INT_MAX);
 
         if ($this->maxFrames > 0 && $frames > $this->maxFrames) {
             throw new SourceLimitExceededException(\sprintf('Source image has more than %d frames (limit %d).', $this->maxFrames, $this->maxFrames));
         }
 
-        $pixels = $info[0] * $info[1] * \max(1, $frames);
-        if ($this->maxPixels > 0 && $pixels > $this->maxPixels) {
-            throw new SourceLimitExceededException(\sprintf('Source image has %dx%d pixels x %d frame(s), the limit is %d pixels.', $info[0], $info[1], $frames, $this->maxPixels));
+        $this->assertPixels([(float) $info[0], (float) $info[1]], \max(1, $frames));
+
+        return null;
+    }
+
+    /**
+     * @param ?array{float, float} $dimensions
+     */
+    private function assertPixels(?array $dimensions, int $frames): void
+    {
+        if ($this->maxPixels <= 0) {
+            return;
+        }
+        if (null === $dimensions) {
+            throw new SourceLimitExceededException('Source image dimensions could not be determined from its header.');
+        }
+
+        $pixels = $dimensions[0] * $dimensions[1] * $frames;
+        if ($pixels > $this->maxPixels) {
+            throw new SourceLimitExceededException(\sprintf('Source image has %dx%d pixels x %d frame(s), the limit is %d pixels.', $dimensions[0], $dimensions[1], $frames, $this->maxPixels));
         }
     }
 
     /**
-     * The format comes from the file signature only (never the extension or a client MIME type); returns its IMAGETYPE_*.
+     * The format comes from the content only (signature, ISO-BMFF brands, SVG root element), never from the extension or a
+     * client MIME type; the root-element rules of an SVG are enforced by SvgInspector.
+     *
+     * @param \Closure(int, int): string $read
      *
      * @throws UnsupportedSourceFormatException
      */
-    private function assertAllowedFormat(?string $file, ?string $content): int
+    private function detectFormat(\Closure $read, int $size): string
     {
-        if (null !== $file) {
-            $handle = @\fopen($file, 'rb');
-            $head = false === $handle ? '' : (string) \fread($handle, 12);
-            if (false !== $handle) {
-                \fclose($handle);
-            }
-        } else {
-            $head = \substr((string) $content, 0, 12);
-        }
+        $head = $read(0, 12);
 
-        [$format, $type] = match (true) {
-            \str_starts_with($head, "\x89PNG\r\n\x1a\n") => ['png', \IMAGETYPE_PNG],
-            \str_starts_with($head, "\xFF\xD8\xFF") => ['jpeg', \IMAGETYPE_JPEG],
-            12 === \strlen($head) && 'RIFF' === \substr($head, 0, 4) && 'WEBP' === \substr($head, 8, 4) => ['webp', \IMAGETYPE_WEBP],
-            \str_starts_with($head, 'GIF87a'), \str_starts_with($head, 'GIF89a') => ['gif', \IMAGETYPE_GIF],
-            default => [null, 0],
+        $format = match (true) {
+            \str_starts_with($head, "\x89PNG\r\n\x1a\n") => 'png',
+            \str_starts_with($head, "\xFF\xD8\xFF") => 'jpeg',
+            12 === \strlen($head) && 'RIFF' === \substr($head, 0, 4) && 'WEBP' === \substr($head, 8, 4) => 'webp',
+            \str_starts_with($head, 'GIF87a'), \str_starts_with($head, 'GIF89a') => 'gif',
+            default => IsoBmffInspector::detect($read, $size) ?? (\preg_match('/^(?:\xEF\xBB\xBF)?\s*</', $read(0, 16)) ? 'svg' : null),
         };
 
         if (null === $format || !\in_array($format, $this->formats, true)) {
             throw new UnsupportedSourceFormatException('Source image format is not allowed.');
         }
 
-        return $type;
+        return $format;
     }
 
     /**
@@ -135,38 +221,17 @@ readonly class SourceLimits
     /**
      * Frame count from the container structure without decoding (GIF, WebP, APNG); 1 for other formats.
      * Stops as soon as the count exceeds $stopAfter.
+     *
+     * @param \Closure(int, int): string $read
      */
-    private function countFrames(?string $file, ?string $content, int $type, int $stopAfter): int
+    private function countFrames(\Closure $read, int $size, int $type, int $stopAfter): int
     {
-        $handle = null;
-        if (null !== $file) {
-            $handle = @\fopen($file, 'rb');
-            if (false === $handle) {
-                return 1;
-            }
-            $read = static function (int $offset, int $length) use ($handle): string {
-                \fseek($handle, $offset);
-
-                return $length > 0 ? (string) \fread($handle, $length) : '';
-            };
-            $size = (int) @\filesize($file);
-        } else {
-            $read = static fn (int $offset, int $length): string => \substr((string) $content, $offset, $length);
-            $size = \strlen((string) $content);
-        }
-
-        try {
-            return match ($type) {
-                \IMAGETYPE_GIF => $this->countGifFrames($read, $size, $stopAfter),
-                \IMAGETYPE_WEBP => $this->countWebpFrames($read, $size, $stopAfter),
-                \IMAGETYPE_PNG => $this->countApngFrames($read, $size),
-                default => 1,
-            };
-        } finally {
-            if (null !== $handle) {
-                \fclose($handle);
-            }
-        }
+        return match ($type) {
+            \IMAGETYPE_GIF => $this->countGifFrames($read, $size, $stopAfter),
+            \IMAGETYPE_WEBP => $this->countWebpFrames($read, $size, $stopAfter),
+            \IMAGETYPE_PNG => $this->countApngFrames($read, $size),
+            default => 1,
+        };
     }
 
     /**

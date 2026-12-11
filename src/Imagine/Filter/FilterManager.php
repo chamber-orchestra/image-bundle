@@ -125,7 +125,12 @@ class FilterManager
     {
         // Bytes, pixels and frames are checked from the headers before any decoding allocates memory.
         $this->sourceLimits->applyBackendLimits($this->imagine);
-        $this->sourceLimits->assertAcceptable($binary);
+        $svg = $this->sourceLimits->assertAcceptable($binary);
+
+        if (null !== $svg) {
+            // the validated and re-serialised document, not the original bytes (no path: no coder prefix or extension games)
+            return $this->imagine->load($svg);
+        }
 
         if ($binary instanceof FileBinaryInterface) {
             return $this->imagine->open($binary->getPath());

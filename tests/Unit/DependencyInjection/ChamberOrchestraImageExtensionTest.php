@@ -273,23 +273,24 @@ class ChamberOrchestraImageExtensionTest extends TestCase
     }
 
     #[Test]
-    public function sourceFormatsDefaultToPngWebpJpeg(): void
+    public function sourceFormatsDefaultToPngWebpJpegSvgAvifHeic(): void
     {
         $container = $this->createMinimalContainer();
         $container->loadFromExtension('chamber_orchestra_image', []);
         $this->compileContainer($container);
 
-        self::assertSame(['png', 'webp', 'jpeg'], $container->getParameter('chamber_orchestra_image.source_formats'));
+        self::assertSame(['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'], $container->getParameter('chamber_orchestra_image.source_formats'));
+        self::assertSame(1_048_576, $container->getParameter('chamber_orchestra_image.limits.svg_source_bytes'));
     }
 
     #[Test]
     public function sourceFormatsAcceptGifAndNormaliseJpegAliases(): void
     {
         $container = $this->createMinimalContainer();
-        $container->loadFromExtension('chamber_orchestra_image', ['source_formats' => ['png', 'jpg', 'jpe', 'jpeg', 'gif']]);
+        $container->loadFromExtension('chamber_orchestra_image', ['source_formats' => ['png', 'jpg', 'jpe', 'jpeg', 'gif', 'heif', 'heic', 'svg', 'avif']]);
         $this->compileContainer($container);
 
-        self::assertSame(['png', 'jpeg', 'gif'], $container->getParameter('chamber_orchestra_image.source_formats'));
+        self::assertSame(['png', 'jpeg', 'gif', 'heic', 'svg', 'avif'], $container->getParameter('chamber_orchestra_image.source_formats'));
     }
 
     #[Test]
@@ -308,7 +309,7 @@ class ChamberOrchestraImageExtensionTest extends TestCase
      */
     public static function invalidSourceFormats(): iterable
     {
-        foreach (['tiff', 'tif', 'pdf', 'bmp', 'svg', 'avif', 'heic', 'psd', 'ico', 'PNG', ''] as $format) {
+        foreach (['tiff', 'tif', 'pdf', 'bmp', 'svgz', 'hevc', 'mp4', 'psd', 'ico', 'PNG', ''] as $format) {
             yield 'format '.$format => [['png', $format]];
         }
         yield 'empty list' => [[]];

@@ -51,6 +51,7 @@ class SourceFormatTest extends TestCase
     public static function allowedByDefault(): iterable
     {
         yield 'png' => [self::PNG.\str_repeat("\0", 30)];
+        yield 'svg' => ['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'];
         yield 'jpeg' => ["\xFF\xD8\xFF\xE0".\str_repeat("\0", 30)];
         yield 'webp' => ['RIFF'."\x10\0\0\0".'WEBPVP8 '.\str_repeat("\0", 30)];
     }
@@ -68,10 +69,6 @@ class SourceFormatTest extends TestCase
         yield 'bigtiff' => ["II+\0".\pack('v', 8).\pack('v', 0).\pack('P', 16).\str_repeat("\0", 32)];
         yield 'pdf' => ["%PDF-1.7\n".\str_repeat('x', 30)];
         yield 'bmp' => ['BM'.\str_repeat("\0", 40)];
-        yield 'svg' => ['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'];
-        yield 'xml svg' => ['<?xml version="1.0"?><svg/>'];
-        yield 'avif' => ["\0\0\0\x1C".'ftypavif'."\0\0\0\0".'avifmif1miaf'];
-        yield 'heic' => ["\0\0\0\x18".'ftypheic'."\0\0\0\0".'mif1heic'];
         yield 'psd' => ['8BPS'."\0\x01".\str_repeat("\0", 30)];
         yield 'ico' => ["\0\0\x01\0\x01\0".\str_repeat("\0", 30)];
         yield 'empty' => [''];
@@ -84,6 +81,8 @@ class SourceFormatTest extends TestCase
         yield 'gif truncated' => ['GIF8'];
         yield 'gif bad version' => ['GIF88a'.\str_repeat("\0", 30)];
         yield 'text with png word' => ['PNG'];
+        yield 'mp4' => ["\0\0\0\x18".'ftypisom'."\0\0\0\0".'isomiso2'];
+        yield 'svg-looking text that is not xml' => ['<svg'];
     }
 
     #[Test]

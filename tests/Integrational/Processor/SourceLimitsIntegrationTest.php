@@ -163,10 +163,10 @@ class SourceLimitsIntegrationTest extends TestCase
     }
 
     #[Test]
-    public function avifIsRejected(): void
+    public function anMp4IsRejected(): void
     {
         $file = $this->dir.'/a.avif';
-        \file_put_contents($file, "\0\0\0\x1C".'ftypavif'."\0\0\0\0".'avifmif1miaf');
+        \file_put_contents($file, "\0\0\0\x1C".'ftypisom'."\0\0\0\0".'isomiso2mp41');
 
         $this->expectException(UnsupportedSourceFormatException::class);
         (new SourceLimits())->assertAcceptable(new FileBinary($file, 'image/avif', 'avif'));

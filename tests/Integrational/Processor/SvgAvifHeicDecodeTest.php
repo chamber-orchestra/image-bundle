@@ -1,0 +1,120 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the ChamberOrchestra package.
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Tests\Integrational\Processor;
+
+use ChamberOrchestra\ImageBundle\Exception\SourceLimitExceededException;
+use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
+use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterManager;
+use ChamberOrchestra\ImageBundle\Imagine\Filter\SourceLimits;
+use ChamberOrchestra\ImageBundle\Model\Binary;
+use ChamberOrchestra\ImageBundle\Model\FileBinary;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\DependencyInjection\ServiceLocator;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Mime\MimeTypes;
+
+/**
+ * Real decodes of SVG, AVIF and HEIC sources through Imagick; skipped with a reason when the host ImageMagick lacks the delegate.
+ */
+class SvgAvifHeicDecodeTest extends TestCase
+{
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        if (!\class_exists(\Imagick::class)) {
+            self::markTestSkipped('ext-imagick is not installed.');
+        }
+        $this->dir = \sys_get_temp_dir().'/image_bundle_decode_'.\uniqid();
+        \mkdir($this->dir, 0755, true);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->dir)) {
+            (new Filesystem())->remove($this->dir);
+        }
+    }
+
+    #[Test]
+    public function aRealAvifPassesTheChecksAndDecodesToTheDeclaredSize(): void
+    {
+        $bytes = $this->encode('avif', 40, 30);
+
+        $limits = new SourceLimits(maxPixels: 40 * 30);
+        self::assertNull($limits->assertAcceptable(new Binary($bytes, 'image/avif', 'avif')));
+        \file_put_contents($this->dir.'/a.avif', $bytes);
+        self::assertNull($limits->assertAcceptable(new FileBinary($this->dir.'/a.avif', 'image/avif', 'avif')));
+
+        $image = (new \Imagine\Imagick\Imagine())->load($bytes);
+        self::assertSame([40, 30], [$image->getSize()->getWidth(), $image->getSize()->getHeight()]);
+
+        $this->expectException(SourceLimitExceededException::class);
+        (new SourceLimits(maxPixels: 40 * 30 - 1))->assertAcceptable(new Binary($bytes, 'image/avif', 'avif'));
+    }
+
+    #[Test]
+    public function aRealHeicPassesTheChecks(): void
+    {
+        $bytes = $this->encode('heic', 40, 30);
+
+        self::assertNull((new SourceLimits(maxPixels: 40 * 30))->assertAcceptable(new Binary($bytes, 'image/heic', 'heic')));
+        $image = (new \Imagine\Imagick\Imagine())->load($bytes);
+        self::assertSame([40, 30], [$image->getSize()->getWidth(), $image->getSize()->getHeight()]);
+    }
+
+    #[Test]
+    public function anAcceptedSvgIsRasterisedToTheDeclaredSizeThroughTheFilterManager(): void
+    {
+        if ([] === \Imagick::queryFormats('SVG')) {
+            self::markTestSkipped('This ImageMagick has no SVG coder.');
+        }
+
+        $svg = '<?xml version="1.0"?><!-- c --><svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 60 40"><rect width="60" height="40" fill="#f00"/></svg>';
+        $manager = new FilterManager(
+            new FilterConfiguration(['f' => ['resolver' => 'default', 'loader' => 'default', 'secret' => 's', 'async' => false, 'exposed' => false, 'processors' => [], 'post_processors' => [], 'output' => ['format' => 'png']]]),
+            new ServiceLocator([]),
+            new ServiceLocator([]),
+            new \Imagine\Imagick\Imagine(),
+            new MimeTypes(),
+            new SourceLimits(),
+        );
+
+        foreach ([new Binary($svg, 'image/svg+xml', 'svg'), new FileBinary($this->write($svg), 'image/svg+xml', 'svg')] as $binary) {
+            $out = $manager->applyFilter($binary, 'f');
+            $info = \getimagesizefromstring($out->getContent());
+            self::assertIsArray($info);
+            self::assertSame([60, 40, \IMAGETYPE_PNG], [$info[0], $info[1], $info[2]]);
+        }
+    }
+
+    private function encode(string $format, int $w, int $h): string
+    {
+        try {
+            $imagick = new \Imagick();
+            $imagick->newImage($w, $h, 'red');
+            $imagick->setImageFormat($format);
+
+            return $imagick->getImageBlob();
+        } catch (\ImagickException $e) {
+            self::markTestSkipped(\sprintf('This ImageMagick cannot encode %s (no delegate): %s', \strtoupper($format), $e->getMessage()));
+        }
+    }
+
+    private function write(string $bytes): string
+    {
+        \file_put_contents($this->dir.'/a.svg', $bytes);
+
+        return $this->dir.'/a.svg';
+    }
+}

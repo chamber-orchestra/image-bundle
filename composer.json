@@ -67,7 +67,9 @@
   },
   "require": {
     "php": "^8.5",
+    "ext-dom": "*",
     "ext-exif": "*",
+    "ext-libxml": "*",
     "chamber-orchestra/file-bundle": "^8.2.1",
     "imagine/imagine": "^1.5",
     "psr/cache": "^3.0",
