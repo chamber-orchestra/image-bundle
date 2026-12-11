@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\DependencyInjection;
 
+use ChamberOrchestra\FileBundle\Events\FileInvalidationEvent;
 use ChamberOrchestra\ImageBundle\DependencyInjection\ChamberOrchestraImageExtension;
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Loader\FileSystemLoaderFactory;
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Loader\S3LoaderFactory;
@@ -18,6 +19,7 @@ use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Loader\StreamLoader
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Resolver\CustomResolverFactory;
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Resolver\S3ResolverFactory;
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Resolver\WebPathResolverFactory;
+use ChamberOrchestra\ImageBundle\EventSubscriber\FileRemoveSubscriber;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -267,6 +269,17 @@ class ChamberOrchestraImageExtensionTest extends TestCase
         self::assertSame(100_000_000, $container->getParameter('chamber_orchestra_image.limits.source_pixels'));
         self::assertSame(7, $container->getParameter('chamber_orchestra_image.limits.source_frames'));
         self::assertEquals(['memory' => null, 'map' => null, 'area' => 1000, 'disk' => null], $container->getParameter('chamber_orchestra_image.limits.imagick'));
+    }
+
+    #[Test]
+    public function fileRemoveSubscriberListensToTheDurableInvalidationEvent(): void
+    {
+        $container = $this->createMinimalContainer();
+        $container->loadFromExtension('chamber_orchestra_image', []);
+        $this->compileContainer($container);
+
+        $tags = $container->getDefinition(FileRemoveSubscriber::class)->getTag('kernel.event_listener');
+        self::assertSame([['event' => FileInvalidationEvent::class, 'method' => 'onInvalidate']], $tags);
     }
 
     private function createMinimalContainer(): ContainerBuilder

@@ -1738,7 +1738,7 @@ val url = urls[density.coerceIn(1, 3)]!!
 
 ## Cache invalidation
 
-When using `chamber-orchestra/file-bundle`, cached variants are automatically removed when a source file is deleted via `FileRemoveSubscriber`, which listens to `PostRemoveEvent`.
+When using `chamber-orchestra/file-bundle`, cached variants are automatically removed when a source file leaves its storage (removed or archived) via `FileRemoveSubscriber`, which listens to the file-bundle's `FileInvalidationEvent`. The event is carried by the durable outbox row, needs no ORM entity and is repeated until every variant is purged, so a retry from another process or from `chamber:file:outbox:process` purges as well and a failing purge keeps the cleanup task pending. Requires a file-bundle release that ships `FileInvalidationEvent`; with an older one the subscriber falls back to `PostRemoveEvent` (live entity only).
 
 To remove all cached variants for a path manually:
 

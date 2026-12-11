@@ -11,21 +11,35 @@ declare(strict_types=1);
 
 namespace ChamberOrchestra\ImageBundle\EventSubscriber;
 
+use ChamberOrchestra\FileBundle\Events\FileInvalidationEvent;
 use ChamberOrchestra\FileBundle\Events\PostRemoveEvent;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\CacheManager;
-use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 
-#[AsEventListener(PostRemoveEvent::class)]
+/**
+ * Drops the cached variants of a file that left its storage. Registered by the extension for
+ * FileInvalidationEvent, which the file-bundle outbox delivers durably and without an entity; a file-bundle that
+ * only knows PostRemoveEvent (delivered while the entity is alive) is served by __invoke. Purging is idempotent.
+ */
 readonly class FileRemoveSubscriber
 {
     public function __construct(private CacheManager $manager)
     {
     }
 
+    public function onInvalidate(FileInvalidationEvent $event): void
+    {
+        $this->purge($event->resolvedUri);
+    }
+
     public function __invoke(PostRemoveEvent $event): void
     {
-        if (null !== $event->resolvedUri) {
-            $this->manager->remove($event->resolvedUri);
+        $this->purge($event->resolvedUri);
+    }
+
+    private function purge(?string $uri): void
+    {
+        if (null !== $uri) {
+            $this->manager->remove($uri);
         }
     }
 }

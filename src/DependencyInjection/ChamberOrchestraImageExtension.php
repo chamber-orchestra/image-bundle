@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace ChamberOrchestra\ImageBundle\DependencyInjection;
 
+use ChamberOrchestra\FileBundle\Events\FileInvalidationEvent;
 use ChamberOrchestra\FileBundle\Events\PostRemoveEvent;
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Loader\LoaderFactoryInterface;
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Resolver\ResolverFactoryInterface;
@@ -159,7 +160,9 @@ final class ChamberOrchestraImageExtension extends ConfigurableExtension
 
         if (\class_exists(PostRemoveEvent::class)) {
             $container->autowire(FileRemoveSubscriber::class)
-                ->setAutoconfigured(true);
+                ->addTag('kernel.event_listener', \class_exists(FileInvalidationEvent::class)
+                    ? ['event' => FileInvalidationEvent::class, 'method' => 'onInvalidate']
+                    : ['event' => PostRemoveEvent::class, 'method' => '__invoke']);
         }
 
         if (\interface_exists(\Symfony\Component\Serializer\Normalizer\NormalizerInterface::class)) {
