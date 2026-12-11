@@ -75,10 +75,46 @@ Built for PHP 8.5 and Symfony 8. A modern, type-safe alternative to LiipImagineB
 | chamber-orchestra/file-bundle | `^8.2.1` |
 | imagine/imagine | `^1.5` |
 | psr/cache | `^3.0` |
+| ext-dom, ext-libxml | `*` (SVG source validation) |
 | ext-exif | `*` |
 | ext-imagick *(recommended)* | any |
 
-**Source formats:** only PNG, WebP and JPEG sources are accepted by default (GIF via `source_formats`); the format is detected by file signature, never by extension or MIME type. Output formats are unaffected.
+### Source formats
+
+The source format is decided from the file **content** (never the extension or a client MIME type), before anything is decoded. A refused source raises `UnsupportedSourceFormatException`; a source over a limit or whose size cannot be read raises `SourceLimitExceededException` (both are HTTP 422 in the bundle controllers). Output formats are unaffected.
+
+| `source_formats` value | Detected by | Checked before decoding |
+|---|---|---|
+| `png`, `webp`, `jpeg` (`jpg`, `jpe`) | file signature | bytes, pixels (APNG and animated WebP count frames), frames |
+| `svg` | root element, see below | own byte limit, no external references or active content, pixels from width/height/viewBox |
+| `avif` | ISO-BMFF `ftyp` brands | bytes, pixels from the `ispe` box, image sequences refused |
+| `heic` (`heif`) | ISO-BMFF `ftyp` brands | same as AVIF |
+| `gif` (opt-in) | file signature | bytes, pixels, frames |
+
+The default is `[png, webp, jpeg, svg, avif, heic]`. Anything else (TIFF, PDF, BMP, ICO, PSD, ...) is refused.
+
+**AVIF and HEIC** are ISO-BMFF containers. The file must start with an `ftyp` box (32-bit size, 16 to 256 bytes). Brand rule, over the major plus compatible brands: AVIF-specific brands are `avif`, `avis`; HEIC-specific brands are `heic`, `heix`, `hevc`, `hevx`, `heim`, `heis`; the generic HEIF brands `mif1` and `msf1` do not name a codec. A file with specific brands of both formats, with only generic brands, or whose major brand is not a brand of its format (`isom`, `mp42`, `qt  `, ...) is refused. The sequence brands `avis` and `msf1`, and any top-level `moov` box, are **refused** (the frame count of a sequence is not read, so `source_frames` could not be honoured; a still image has one frame). The boxes are then walked along the fixed path `meta > iprp > ipco > ispe` with header reads only (32-bit, 64-bit and size-0 box sizes, no overflow, no recursion, at most 1024 boxes, one `meta`); the largest `ispe` is the size and must fit `limits.source_pixels`. A truncated or overflowing box, a missing `ispe` or a zero dimension is refused. For AVIF PHP's `getimagesize` is used as a cross-check where it can read the file (it can only raise the figure, never lower it); HEIC has no PHP reader, so the `ispe` parse alone protects it. The structure is validated even when the limits are set to 0. Not checked: that the declared `ispe` matches what the decoder finally produces, and the codec payload itself (that is libheif / ImageMagick).
+
+**SVG** is accepted only when it is self-contained and passive. The XML is parsed by libxml (`DOMDocument`, `LIBXML_NONET`, no entity substitution, no DTD loading) instead of a hand tokenizer, because a hand tokenizer disagrees with the real parser on comments, CDATA and processing instructions and every disagreement is a bypass. Rules:
+
+- the root element must be `svg` in the `http://www.w3.org/2000/svg` namespace (after an optional UTF-8 BOM, whitespace, XML declaration, comments and processing instructions); an `<svg` inside a comment, CDATA or an `<html>` document is not an SVG; trailing bytes after the root (a PDF, a second root) fail to parse and are refused;
+- any `<!DOCTYPE` (even without an internal subset) or `<!ENTITY` is refused before parsing (XXE, billion laughs), as are NUL bytes, UTF-16/32 and a declared encoding other than UTF-8 / US-ASCII;
+- `<script>`, `<foreignObject>`, `<iframe>`, `<embed>`, `<object>`, `<audio>`, `<video>`, `on*` attributes, `javascript:` / `vbscript:` values, `@import`, `image-set(`, CSS escapes in styles, and `animate`/`set` of an `href` attribute are refused: an unsafe SVG is refused, not sanitised;
+- every `href` / `xlink:href` and every CSS `url(...)` must be a `#fragment` or a `data:image/png|jpeg|gif|webp;base64,` URI whose payload starts with the signature of that format; `file:`, `http(s):`, `ftp:`, `php:`, relative paths and `data:image/svg+xml` are refused;
+- the byte size is bounded by `limits.svg_source_bytes` (default 1 MiB; 0 = use `limits.source_bytes`, or 50 MiB if that is 0 too), because the document is parsed in memory;
+- the size comes from `width` / `height` / `viewBox` (`px`, `pt`, `pc`, `mm`, `cm`, `in` at 96 dpi, `em` = 16, `ex` = 8, unitless = px, `%` or a missing value = from the viewBox, rounded up); the raster pixels must fit `limits.source_pixels` before the decoder is called, and a size that cannot be determined is refused. The safety rules above are enforced even when the limits are 0.
+
+The backend is not handed the original file: the validated root element is re-serialised (no prolog, comments or processing instructions) and decoded from memory, so what is rasterised is exactly what was checked and no path or coder prefix is involved. The Imagine Imagick driver offers no hook to set per-read ImageMagick options, so the bundle cannot switch coders off itself; the host `policy.xml` must. Verified on ImageMagick 7.1.1-43: this policy still rasterises a safe SVG and blocks `msl:`:
+
+```xml
+<policymap>
+  <policy domain="coder" rights="none" pattern="*"/>
+  <policy domain="coder" rights="read|write" pattern="{PNG,JPEG,JPG,WEBP,GIF,AVIF,HEIC,HEIF,SVG,MSVG,MVG}"/>
+  <policy domain="path" rights="none" pattern="@*"/>
+</policymap>
+```
+
+This leaves `URL`, `HTTP`, `HTTPS`, `FTP`, `MSL`, `EPHEMERAL`, `TEXT`, `LABEL`, `CAPTION`, `PANGO`, `INLINE`, `PS`, `PDF` and `@file` reads off. `MVG` has to stay allowed: ImageMagick's built-in SVG renderer converts SVG to MVG internally (with `MVG` denied, plain SVGs fail to render). Do not set `delegate ... pattern="*" rights="none"` unless the host has no `inkscape` delegate configured, otherwise SVG reading fails. Not proven here: behaviour of other ImageMagick versions or of an `rsvg` / `inkscape` delegate (check `convert -list delegate`), so keep the policy and the ImageMagick version patched; the bundle's validation is the first line, the policy the second.
 
 **Optional CLI binaries:** `avifenc`, `cwebp`, `cjpeg` (MozJPEG), `pngquant`
 **Optional package:** `aws/aws-sdk-php` (for S3 loader/resolver)
@@ -147,18 +183,20 @@ chamber_orchestra_image:
     # Max concurrent image processing workers (0 = unlimited, requires symfony/lock)
     concurrency: 0                    # default
 
-    # Allowed SOURCE image formats, decided by the file signature (magic bytes) before anything is decoded;
-    # the extension and any client MIME type are ignored. jpg and jpe mean jpeg. Add gif to accept GIF sources
-    # (animated GIFs are still bounded by limits.source_frames). Any other source (tiff, pdf, bmp, svg, avif, heic,
-    # psd, ico, ...) fails with UnsupportedSourceFormatException (HTTP 422 in the bundle controllers).
-    source_formats: [png, webp, jpeg] # default — allowed values: png, webp, jpeg (jpg, jpe), gif
+    # Allowed SOURCE image formats, decided by the file content (signature, ISO-BMFF brands, SVG root element)
+    # before anything is decoded; the extension and any client MIME type are ignored. jpg and jpe mean jpeg,
+    # heif means heic. Add gif to accept GIF sources (animated GIFs are still bounded by limits.source_frames).
+    # Any other source (tiff, pdf, bmp, psd, ico, ...) fails with UnsupportedSourceFormatException (HTTP 422 in
+    # the bundle controllers). See "Source formats" for the AVIF, HEIC and SVG rules.
+    source_formats: [png, webp, jpeg, svg, avif, heic] # default — allowed values: png, webp, jpeg (jpg, jpe), svg, avif, heic (heif), gif
 
     # Source image limits, checked from the file headers BEFORE the image is decoded (0 = no limit).
     # A source over a limit fails with SourceLimitExceededException (HTTP 422 in the bundle controllers);
     # a source whose dimensions cannot be read from its header is rejected too.
     limits:
         source_bytes: 52428800        # default — 50 MiB
-        source_pixels: 100000000      # default — width x height x frames (GIF, animated WebP, APNG are counted)
+        svg_source_bytes: 1048576     # default — 1 MiB, SVG is parsed in memory (0 = use source_bytes)
+        source_pixels: 100000000      # default — width x height x frames (GIF, animated WebP, APNG are counted; SVG: its rendered size; AVIF/HEIC: ispe)
         source_frames: 100            # default
         imagick:                      # optional ImageMagick resource limits, null = keep policy.xml
             memory: ~                 # bytes
@@ -1016,7 +1054,7 @@ Protocol v2 changes every hash, so all previously issued signed URLs and cache p
 
 #### Upgrading: source formats are restricted
 
-Sources are now accepted only in the formats listed in `source_formats` (default `png`, `webp`, `jpeg`; `gif` must be enabled explicitly). **Breaking:** sources of any other format, including AVIF, TIFF, BMP, PDF, SVG, HEIC, PSD and ICO, are refused with `UnsupportedSourceFormatException` (HTTP 422 from the bundle controllers) even when their extension says `.jpg`. The output formats (`output.format`, post-processors, serializer formats) are unchanged. Convert such sources to PNG, WebP or JPEG before they reach the loader; to keep GIF sources add `source_formats: [png, webp, jpeg, gif]`. The TIFF page counter is removed because TIFF is no longer accepted.
+Sources are now accepted only in the formats listed in `source_formats` (default `png`, `webp`, `jpeg`, `svg`, `avif`, `heic`; `gif` must be enabled explicitly), decided from the file content. **Breaking:** sources of any other format (TIFF, BMP, PDF, PSD, ICO, ...) are refused with `UnsupportedSourceFormatException` (HTTP 422 from the bundle controllers) even when their extension says `.jpg`; SVG, AVIF and HEIC are standard source formats again (the first version of this allowlist, 8.2.1, refused them outright), but only when they pass the structural checks (see [Source formats](#source-formats)): an SVG with a DOCTYPE or entities, external references, scripts or event handlers, an AVIF/HEIC sequence or a file whose brands or `ispe` size cannot be read safely is refused, where versions before the allowlist handed every such file to ImageMagick as-is. The output formats (`output.format`, post-processors, serializer formats) are unchanged. Convert refused sources to PNG, WebP or JPEG before they reach the loader; to keep GIF sources add `source_formats: [png, webp, jpeg, svg, avif, heic, gif]`. `ext-dom` and `ext-libxml` are now required. Review the host ImageMagick `policy.xml` as described under Source formats. The TIFF page counter is removed because TIFF is no longer accepted.
 
 ### Per-image generation lock
 
