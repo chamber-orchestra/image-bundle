@@ -28,9 +28,9 @@ readonly class SourceLimits
     private const DEFAULT_BYTES = 52_428_800;
 
     /**
-     * @param array{memory?: ?int, map?: ?int, area?: ?int, disk?: ?int} $imagick     ImageMagick resource limits (bytes / pixels), null = leave the policy value
-     * @param list<string>                                               $formats     allowed source formats: png, webp, jpeg, svg, avif, heic, gif
-     * @param int                                                        $maxSvgBytes byte limit of an SVG source (it is parsed in memory); 0 = use $maxBytes, or 50 MiB when that is 0 too
+     * @param array{memory?: ?int, map?: ?int, area?: ?int, disk?: ?int} $imagick        ImageMagick resource limits (bytes / pixels), null = leave the policy value
+     * @param list<string>                                               $formats        allowed source formats: png, webp, jpeg, svg, avif, heic, gif
+     * @param int                                                        $maxSvgBytes    byte limit of an SVG source (it is parsed in memory); 0 = use $maxBytes, or 50 MiB when that is 0 too
      * @param int                                                        $maxSvgElements most elements an SVG may have: every element costs rendering time
      */
     public function __construct(

@@ -64,7 +64,7 @@ class SourceLimitsIntegrationTest extends TestCase
             $this->manager($imagine)->applyFilter(new FileBinary($file, 'image/png', 'png'), 'f');
             self::fail('The source must be rejected.');
         } catch (SourceLimitExceededException $e) {
-            self::assertStringContainsString('30000x30000', $e->getMessage());
+            self::assertStringContainsString('900000000 pixels', $e->getMessage());
         }
 
         self::assertLessThan(8 * 1024 * 1024, \memory_get_peak_usage(true) - $before);

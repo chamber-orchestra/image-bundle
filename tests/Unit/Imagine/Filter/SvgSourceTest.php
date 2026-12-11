@@ -66,7 +66,7 @@ class SvgSourceTest extends TestCase
 
     private static function webp(): string
     {
-        return (string) \base64_decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
+        return (string) \base64_decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', true);
     }
 
     private static function data(string $bytes, string $type = 'png'): string
