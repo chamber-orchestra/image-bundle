@@ -277,4 +277,43 @@ class FilterServiceTest extends TestCase
         self::assertTrue($result->async);
         self::assertSame($binary, $result->binary);
     }
+
+    #[Test]
+    public function generationLockIsReleasedWhenGenerationFails(): void
+    {
+        $this->cacheManager->method('getPath')->willReturn('cache/a.jpg');
+        $this->cacheManager->method('resolveIfStored')->willReturn(null);
+        $this->dataManager->method('find')->willThrowException(new \RuntimeException('boom'));
+
+        $lock = $this->createMock(SharedLockInterface::class);
+        $lock->expects($this->once())->method('acquire')->with(true)->willReturn(true);
+        $lock->expects($this->once())->method('release');
+        $lockFactory = $this->createMock(LockFactory::class);
+        $lockFactory->method('createLock')->willReturn($lock);
+
+        $service = new FilterService($this->dataManager, $this->filterManager, $this->cacheManager, $this->filterConfig, null, $lockFactory);
+
+        $this->expectException(\RuntimeException::class);
+        $service->getProcessedImageUrl('a.jpg', 'thumbnail', []);
+    }
+
+    #[Test]
+    public function cacheIsCheckedAgainAfterTheGenerationLockIsHeld(): void
+    {
+        $this->cacheManager->method('getPath')->willReturn('cache/a.jpg');
+        // miss before the lock, hit once the lock is held (another process finished meanwhile)
+        $this->cacheManager->method('resolveIfStored')->willReturnOnConsecutiveCalls(null, '/media/cache/a.jpg');
+        $this->cacheManager->expects($this->never())->method('store');
+        $this->dataManager->expects($this->never())->method('find');
+
+        $lock = $this->createMock(SharedLockInterface::class);
+        $lock->method('acquire')->willReturn(true);
+        $lock->expects($this->once())->method('release');
+        $lockFactory = $this->createMock(LockFactory::class);
+        $lockFactory->method('createLock')->willReturn($lock);
+
+        $service = new FilterService($this->dataManager, $this->filterManager, $this->cacheManager, $this->filterConfig, null, $lockFactory);
+
+        self::assertSame('/media/cache/a.jpg', $service->getProcessedImageUrl('a.jpg', 'thumbnail', []));
+    }
 }

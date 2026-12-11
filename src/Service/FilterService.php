@@ -68,9 +68,27 @@ readonly class FilterService
         $cachePath = $this->cacheManager->getPath($path, $config, $filter, $resolver);
         $url = $this->cacheManager->resolveIfStored($cachePath, $filter, $resolver);
 
-        if (null === $url) {
-            $this->cacheManager->store($this->createFilteredBinary($path, $filter, $config), $cachePath, $filter, $resolver);
-            $url = $this->cacheManager->getBrowserPath($path, $filter, $config, $resolver);
+        if (null !== $url) {
+            return $url;
+        }
+
+        // One generation per cache key across processes: the lock covers generation and publication,
+        // and the cache is checked again once the lock is held (another process may have finished).
+        $lock = $this->lockFactory?->createLock(
+            'image_generate_'.\sha1(($resolver ?? $this->filterConfig->get($filter)['resolver']).'|'.$cachePath),
+            ttl: 600,
+        );
+        $lock?->acquire(blocking: true);
+
+        try {
+            $url = $this->cacheManager->resolveIfStored($cachePath, $filter, $resolver);
+
+            if (null === $url) {
+                $this->cacheManager->store($this->createFilteredBinary($path, $filter, $config), $cachePath, $filter, $resolver);
+                $url = $this->cacheManager->getBrowserPath($path, $filter, $config, $resolver);
+            }
+        } finally {
+            $lock?->release();
         }
 
         return $url;
