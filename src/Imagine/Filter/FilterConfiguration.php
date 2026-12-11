@@ -22,6 +22,7 @@ use ChamberOrchestra\ImageBundle\Exception\NonExistingFilterException;
  *     secret: string,
  *     async: bool,
  *     exposed: bool,
+ *     version?: ?string,
  *     processors: array<string, array<string, mixed>>,
  *     post_processors: array<string, array<string, mixed>>,
  * }
@@ -45,6 +46,34 @@ class FilterConfiguration
         }
 
         return $this->filters[$filter];
+    }
+
+    /**
+     * Values bound by the cache key / HMAC besides path and runtime config: the filter name, the resolver
+     * the result is stored in and the pipeline version. The version is the explicit `version` option
+     * or, if unset, a fingerprint of the filter's loader, processors, post-processors and output.
+     *
+     * @return array{filter: string, resolver: string, version: string}
+     */
+    public function getSigningContext(string $filter, ?string $resolver = null): array
+    {
+        $config = $this->get($filter);
+
+        $version = $config['version'] ?? null;
+        if (null === $version || '' === $version) {
+            $version = \substr(\hash('sha256', \json_encode([
+                $config['loader'],
+                $config['processors'],
+                $config['post_processors'],
+                $config['output'] ?? [],
+            ], \JSON_THROW_ON_ERROR)), 0, 16);
+        }
+
+        return [
+            'filter' => $filter,
+            'resolver' => $resolver ?? $config['resolver'],
+            'version' => (string) $version,
+        ];
     }
 
     /**

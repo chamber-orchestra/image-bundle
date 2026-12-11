@@ -162,6 +162,7 @@ final readonly class Configuration implements ConfigurationInterface
                             ->end()
                             ->scalarNode('default_image')->defaultNull()->end()
                             ->scalarNode('secret')->defaultNull()->end()
+                            ->scalarNode('version')->defaultNull()->end()
                             ->booleanNode('async')->defaultNull()->end()
                             ->booleanNode('exposed')->defaultFalse()->end()
                             ->arrayNode('processors')

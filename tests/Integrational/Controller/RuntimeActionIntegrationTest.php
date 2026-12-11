@@ -102,7 +102,7 @@ class RuntimeActionIntegrationTest extends TestCase
         $config = ['fit' => ['width' => 800, 'height' => 600]];
         $secret = $this->filterConfig->get('sonata')['secret'];
 
-        $hash = $this->signer->sign($path, $secret, $config);
+        $hash = $this->signer->sign($path, $secret, CacheManager::normalizeSigningConfig($config), $this->filterConfig->getSigningContext('sonata'));
 
         $request = new Request(query: ['processors' => $config]);
         $response = ($this->controller)($request, $hash, $path, 'sonata');

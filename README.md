@@ -250,8 +250,14 @@ chamber_orchestra_image:
             # Per-filter HMAC secret (null = use kernel.secret / APP_SECRET)
             secret: ~                 # default: null
 
+            # Pipeline version, part of the cache key and of the HMAC. null = a fingerprint of the
+            # filter's loader, processors, post_processors and output is used. Bump it to invalidate
+            # the cache when something outside that config changes (driver, binaries, quality tuning).
+            # Required for exposed filters (clients sign it).
+            version: ~                # default: null
+
             # Expose this filter to external clients via the /media/ endpoint
-            # Requires an explicit "secret" different from APP_SECRET
+            # Requires an explicit "secret" different from APP_SECRET and an explicit "version"
             exposed: false            # default
 
             # Override global async setting for this filter (null = use global "async")
@@ -958,6 +964,31 @@ filters:
 
 When `secret` is set on a filter, all signing and verification for that filter (URL generation, controller hash check, cache path derivation, cache invalidation) uses the per-filter secret instead of `APP_SECRET`. Filters without a `secret` continue to use the global secret.
 
+### Signing protocol (v2)
+
+The cache key and the HMAC are one protocol. The hash in a runtime URL and in a cache path is `pathHash/optionsHash` (16 base64url characters each, HMAC-SHA256 with the filter secret):
+
+```
+pathHash    = H( enc("chamber-image-v2") enc("path")    enc(path) enc(filter) )
+optionsHash = H( enc("chamber-image-v2") enc("options") enc(path) enc(filter) enc(resolver) enc(version) node(config) )
+```
+
+- `path` has leading `/` removed. `filter` is the filter name, `resolver` the resolver name that stores the result (the request's `resolver` or the filter's), `version` the filter's pipeline version (the `version` option or an automatic fingerprint of its loader, processors, post-processors and output).
+- `enc(s)` is `<UTF-8 byte length>:<s>`. `node(map)` is `m<count>:` followed by `enc(key) node(value)` for each key sorted bytewise; `node(scalar)` is `s` + `enc(string)` (`true` is `1`, `false`/`null` are empty).
+- `config` is always `{processors: {...}, output: {...}}`.
+- `optionsHash` binds the path, filter, resolver, version and the full config, so the halves of different signatures cannot be combined and one signature cannot be reused for another filter, resolver or pipeline. `pathHash` depends only on path and filter and stays a stable directory prefix: `CacheManager::remove($path)` removes every variant of that source for every filter and nothing else.
+- Test vector (`path` `/scores/moonlight_sonata.jpg`, secret `client-secret`, filter `client`, resolver `default`, version `1`, config `{processors: {fit: {width: 800, height: 600, density: 2}}, output: {quality: 85, format: "webp"}}`): `6LlT6NfdwpMvhO76/6Y7BuxFd2Z-X-c7M`. It is asserted in `SignerTest`; the TypeScript, Swift and Kotlin examples below produce it (TypeScript and Swift were executed against it).
+
+Replacing a source file keeps its path, hence its cache key: call `CacheManager::remove($path)` (done automatically by `FileRemoveSubscriber` when file-bundle removes the file) or store the new file under a new path.
+
+#### Upgrading from protocol v1
+
+Protocol v2 changes every hash, so all previously issued signed URLs and cache paths become invalid by design and v1 hashes are not accepted (no fallback). On upgrade:
+
+1. Clients using the `exposed` endpoint must switch to the new signer examples and know the filter's `resolver` and `version`; exposed filters must now define `version`.
+2. Custom `SignerInterface` implementations get an extra `array $context = []` argument on `sign()`, `check()` and `getSignedPrefix()`.
+3. Delete the old cache directory/prefix (for example `public/media` or the S3 `media/` prefix) once; stale v1 files are never referenced again and a web server serving them directly would still hand out the old, possibly mixed-up variants.
+
 ### Client image URLs (TypeScript / mobile clients)
 
 For front-end apps, mobile clients (Swift, Kotlin), or any HTTP client, the bundle exposes an nginx-cacheable endpoint that generates processed images on demand:
@@ -966,45 +997,59 @@ For front-end apps, mobile clients (Swift, Kotlin), or any HTTP client, the bund
 GET /media/{pathHash}/{optionsHash}/{name}@{density}x.{format}?path=...&filter=...&type=...&width=...&height=...&quality=...
 ```
 
-The filter must be marked `exposed: true` with a dedicated `secret` (must differ from `APP_SECRET`):
+The filter must be marked `exposed: true` with a dedicated `secret` (must differ from `APP_SECRET`) and an explicit `version` (clients sign it; bump it whenever the filter pipeline changes):
 
 ```yaml
 filters:
     client:
         exposed: true
         secret: '%env(CLIENT_IMAGE_SECRET)%'
+        version: '1'
         processors:
             fit: { width: 1200, height: 0 }
         post_processors:
             cwebp: {}
 ```
 
-Share the `secret` with trusted clients out-of-band. The URL is HMAC-validated — clients compute the hashes using the same algorithm as the PHP `Signer`.
+Share the `secret`, the filter name, its resolver name and its `version` with trusted clients out-of-band. The URL is HMAC-validated — clients compute the hashes using the same algorithm as the PHP `Signer` (see [Signing protocol](#signing-protocol-v2)).
 
-On a cache hit the controller returns a `301` redirect to the static file; on a miss it processes the image, caches it, and redirects. Because the URL is a deterministic GET, nginx `try_files` can serve cached images directly without hitting PHP.
+On a cache hit the controller returns a `302` redirect to the static file; on a miss it processes the image, caches it, and redirects. Because the URL is a deterministic GET, nginx `try_files` can serve cached images directly without hitting PHP.
 
 Supported formats: `jpg`, `jpeg`, `png`, `webp`, `avif`.
 
 #### TypeScript signing implementation
 
 ```typescript
-/**
- * HMAC-SHA256 image URL signer — mirrors the PHP Signer class.
- */
-async function hash(value: string, secret: string): Promise<string> {
+const DOMAIN = "chamber-image-v2";
+
+const utf8 = new TextEncoder();
+
+// enc(s) = "<UTF-8 byte length>:<s>"
+const enc = (value: string): string => `${utf8.encode(value).length}:${value}`;
+
+// Canonical config node: maps are "m<count>:" + sorted (enc(key) + node(value)); scalars are "s" + enc(string).
+function node(value: unknown): string {
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    return `m${entries.length}:` + entries.map(([k, v]) => enc(k) + node(v)).join("");
+  }
+  const text = value === true ? "1" : value === false || value == null ? "" : String(value);
+  return `s${enc(text)}`;
+}
+
+async function hash(payload: string, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(secret),
+    utf8.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
   );
+  const signature = await crypto.subtle.sign("HMAC", key, utf8.encode(payload));
 
-  // ltrim '/' to match PHP behaviour
-  const data = new TextEncoder().encode(value.replace(/^\/+/, ""));
-  const signature = await crypto.subtle.sign("HMAC", key, data);
-
-  // base64url encoding (RFC 4648 §5)
+  // base64url encoding (RFC 4648 §5), first 16 characters
   return btoa(String.fromCharCode(...new Uint8Array(signature)))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
@@ -1012,38 +1057,29 @@ async function hash(value: string, secret: string): Promise<string> {
     .slice(0, 16);
 }
 
+interface SigningContext {
+  filter: string; // filter name
+  resolver: string; // resolver name configured for the filter, e.g. "default"
+  version: string; // the filter's `version` option
+}
+
+/**
+ * config = { processors: { fit: { width, height, density } }, output: { quality, format } }
+ */
 async function sign(
   path: string,
   secret: string,
-  config: Record<string, unknown>,
+  config: { processors: Record<string, unknown>; output: Record<string, unknown> },
+  { filter, resolver, version }: SigningContext,
 ): Promise<string> {
-  // Convert all values to strings recursively
-  const stringify = (obj: Record<string, unknown>): Record<string, unknown> =>
-    Object.fromEntries(
-      Object.entries(obj).map(([k, v]) => [
-        k,
-        v && typeof v === "object" && !Array.isArray(v)
-          ? stringify(v as Record<string, unknown>)
-          : String(v ?? ""),
-      ]),
-    );
+  const source = path.replace(/^\/+/, ""); // ltrim '/' to match PHP
+  const head = enc(DOMAIN);
 
-  // Sort keys recursively
-  const sortKeys = (obj: Record<string, unknown>): Record<string, unknown> =>
-    Object.fromEntries(
-      Object.keys(obj)
-        .sort()
-        .map((k) => [
-          k,
-          obj[k] && typeof obj[k] === "object" && !Array.isArray(obj[k])
-            ? sortKeys(obj[k] as Record<string, unknown>)
-            : obj[k],
-        ]),
-    );
-
-  const normalized = sortKeys(stringify(config));
-  const pathHash = await hash(path, secret);
-  const optionsHash = await hash(JSON.stringify(normalized), secret);
+  const pathHash = await hash(head + enc("path") + enc(source) + enc(filter), secret);
+  const optionsHash = await hash(
+    head + enc("options") + enc(source) + enc(filter) + enc(resolver) + enc(version) + node(config),
+    secret,
+  );
 
   return `${pathHash}/${optionsHash}`;
 }
@@ -1056,6 +1092,8 @@ Configure `filter`, `secret`, and `baseUrl` once at module level:
 ```typescript
 // lib/image-config.ts — single source of truth
 const IMAGE_FILTER = "client";
+const IMAGE_RESOLVER = "default"; // resolver configured for the filter
+const IMAGE_VERSION = "1"; // the filter's `version` option
 const IMAGE_SECRET = process.env.NEXT_PUBLIC_IMAGE_SECRET!; // or import.meta.env.VITE_IMAGE_SECRET
 const IMAGE_BASE_URL = "/media";
 
@@ -1078,11 +1116,15 @@ async function buildImageUrl(options: ImageUrlOptions): Promise<string> {
 
   // Config must match the PHP controller's buildConfig() structure
   const config = {
-    [type]: { width, height, density },
+    processors: { [type]: { width, height, density } },
     output: { quality, format: format.toLowerCase() },
   };
 
-  const signed = await sign(path, IMAGE_SECRET, config);
+  const signed = await sign(path, IMAGE_SECRET, config, {
+    filter: IMAGE_FILTER,
+    resolver: IMAGE_RESOLVER,
+    version: IMAGE_VERSION,
+  });
   const [pathHash, optionsHash] = signed.split("/");
   const params = new URLSearchParams({
     path,
@@ -1335,16 +1377,32 @@ watchEffect(async () => {
 import CryptoKit
 import Foundation
 
-/// HMAC-SHA256 image URL signer — mirrors the PHP Signer class.
+/// HMAC-SHA256 image URL signer — mirrors the PHP Signer class (protocol v2).
 enum ImageSigner {
+    private static let domain = "chamber-image-v2"
 
-    static func hash(_ value: String, secret: String) -> String {
-        let trimmed = value.drop(while: { $0 == "/" })
-        let key = SymmetricKey(data: Data(secret.utf8))
+    /// enc(s) = "<UTF-8 byte length>:<s>"
+    private static func enc(_ value: String) -> String {
+        "\(value.utf8.count):\(value)"
+    }
+
+    /// Maps are "m<count>:" + sorted (enc(key) + node(value)); scalars are "s" + enc(string).
+    private static func node(_ value: Any) -> String {
+        if let map = value as? [String: Any] {
+            let entries = map.keys.sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }
+            return "m\(entries.count):" + entries.map { enc($0) + node(map[$0]!) }.joined()
+        }
+        if let flag = value as? Bool {
+            return "s" + enc(flag ? "1" : "")
+        }
+        return "s" + enc("\(value)")
+    }
+
+    private static func hash(_ payload: String, secret: String) -> String {
         let signature = HMAC<SHA256>.authenticationCode(
-            for: Data(String(trimmed).utf8), using: key
+            for: Data(payload.utf8), using: SymmetricKey(data: Data(secret.utf8))
         )
-        // base64url encoding (RFC 4648 §5)
+        // base64url encoding (RFC 4648 §5), first 16 characters
         let base64 = Data(signature).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
@@ -1352,37 +1410,20 @@ enum ImageSigner {
         return String(base64.prefix(16))
     }
 
-    static func sign(path: String, secret: String, config: [String: Any]) -> String {
-        let normalized = stringify(config)
-        let sorted = sortKeys(normalized)
-        let jsonData = try! JSONSerialization.data(
-            withJSONObject: sorted, options: [.sortedKeys]
+    /// config = ["processors": ["fit": [...]], "output": ["quality": ..., "format": ...]]
+    static func sign(
+        path: String, secret: String, config: [String: Any],
+        filter: String, resolver: String, version: String
+    ) -> String {
+        let source = String(path.drop(while: { $0 == "/" })) // ltrim '/' to match PHP
+        let head = enc(domain)
+
+        let pathHash = hash(head + enc("path") + enc(source) + enc(filter), secret: secret)
+        let optionsHash = hash(
+            head + enc("options") + enc(source) + enc(filter) + enc(resolver) + enc(version) + node(config),
+            secret: secret
         )
-        let name = String(data: jsonData, encoding: .utf8)!
-
-        let pathHash = hash(path, secret: secret)
-        let optionsHash = hash(name, secret: secret)
         return "\(pathHash)/\(optionsHash)"
-    }
-
-    // Convert all leaf values to strings recursively
-    private static func stringify(_ dict: [String: Any]) -> [String: Any] {
-        dict.mapValues { value in
-            if let nested = value as? [String: Any] {
-                return stringify(nested)
-            }
-            return "\(value)"
-        }
-    }
-
-    // Sort dictionary keys recursively
-    private static func sortKeys(_ dict: [String: Any]) -> [String: Any] {
-        Dictionary(uniqueKeysWithValues: dict.sorted(by: { $0.key < $1.key }).map { key, value in
-            if let nested = value as? [String: Any] {
-                return (key, sortKeys(nested) as Any)
-            }
-            return (key, value)
-        })
     }
 }
 ```
@@ -1395,6 +1436,8 @@ Configure `filter`, `secret`, and `baseUrl` once at app level:
 // ImageConfig.swift — single source of truth
 enum ImageConfig {
     static let filter = "client"
+    static let resolver = "default" // resolver configured for the filter
+    static let version = "1"        // the filter's `version` option
     static let secret = Bundle.main.infoDictionary?["IMAGE_SECRET"] as! String
     static let baseUrl = "/media"
 }
@@ -1416,10 +1459,12 @@ func buildImageUrl(_ options: ImageUrlOptions) -> String {
         .deletingPathExtension
 
     let config: [String: Any] = [
-        options.type: [
-            "width": options.width,
-            "height": options.height,
-            "density": options.density,
+        "processors": [
+            options.type: [
+                "width": options.width,
+                "height": options.height,
+                "density": options.density,
+            ],
         ],
         "output": [
             "quality": options.quality,
@@ -1427,7 +1472,10 @@ func buildImageUrl(_ options: ImageUrlOptions) -> String {
         ],
     ]
 
-    let signed = ImageSigner.sign(path: options.path, secret: ImageConfig.secret, config: config)
+    let signed = ImageSigner.sign(
+        path: options.path, secret: ImageConfig.secret, config: config,
+        filter: ImageConfig.filter, resolver: ImageConfig.resolver, version: ImageConfig.version
+    )
     let parts = signed.split(separator: "/")
     let pathHash = parts[0], optionsHash = parts[1]
 
@@ -1495,20 +1543,49 @@ let url = urls[scale] ?? urls[1]!
 import java.net.URLEncoder
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
-import org.json.JSONObject
 
 /**
- * HMAC-SHA256 image URL signer — mirrors the PHP Signer class.
+ * HMAC-SHA256 image URL signer — mirrors the PHP Signer class (protocol v2).
  */
 object ImageSigner {
+    private const val DOMAIN = "chamber-image-v2"
 
-    fun hash(value: String, secret: String): String {
-        val trimmed = value.trimStart('/')
-        val mac = Mac.getInstance("HmacSHA256").apply {
-            init(SecretKeySpec(secret.toByteArray(), "HmacSHA256"))
+    // enc(s) = "<UTF-8 byte length>:<s>"
+    private fun enc(value: String): String = "${value.toByteArray(Charsets.UTF_8).size}:$value"
+
+    // Maps are "m<count>:" + sorted (enc(key) + node(value)); scalars are "s" + enc(string).
+    private fun node(value: Any?): String {
+        if (value is Map<*, *>) {
+            val entries = value.entries
+                .map { (k, v) -> k.toString() to v }
+                .sortedWith { a, b -> compareUtf8(a.first, b.first) }
+            return "m${entries.size}:" + entries.joinToString("") { (k, v) -> enc(k) + node(v) }
         }
-        val signature = mac.doFinal(trimmed.toByteArray())
-        // base64url encoding (RFC 4648 §5)
+        val text = when (value) {
+            null, false -> ""
+            true -> "1"
+            else -> value.toString()
+        }
+        return "s" + enc(text)
+    }
+
+    // PHP ksort(SORT_STRING) compares bytes
+    private fun compareUtf8(a: String, b: String): Int {
+        val x = a.toByteArray(Charsets.UTF_8)
+        val y = b.toByteArray(Charsets.UTF_8)
+        for (i in 0 until minOf(x.size, y.size)) {
+            val d = (x[i].toInt() and 0xff) - (y[i].toInt() and 0xff)
+            if (d != 0) return d
+        }
+        return x.size - y.size
+    }
+
+    private fun hash(payload: String, secret: String): String {
+        val mac = Mac.getInstance("HmacSHA256").apply {
+            init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        }
+        val signature = mac.doFinal(payload.toByteArray(Charsets.UTF_8))
+        // base64url encoding (RFC 4648 §5), first 16 characters
         val base64 = java.util.Base64.getEncoder().encodeToString(signature)
             .replace('+', '-')
             .replace('/', '_')
@@ -1516,35 +1593,25 @@ object ImageSigner {
         return base64.take(16)
     }
 
-    fun sign(path: String, secret: String, config: Map<String, Any>): String {
-        val normalized = stringify(config)
-        val sorted = sortKeys(normalized)
-        val name = JSONObject(sorted).toString()
+    /** config = mapOf("processors" to mapOf("fit" to mapOf(...)), "output" to mapOf("quality" to ..., "format" to ...)) */
+    fun sign(
+        path: String,
+        secret: String,
+        config: Map<String, Any>,
+        filter: String,
+        resolver: String,
+        version: String,
+    ): String {
+        val source = path.trimStart('/') // ltrim '/' to match PHP
+        val head = enc(DOMAIN)
 
-        val pathHash = hash(path, secret)
-        val optionsHash = hash(name, secret)
+        val pathHash = hash(head + enc("path") + enc(source) + enc(filter), secret)
+        val optionsHash = hash(
+            head + enc("options") + enc(source) + enc(filter) + enc(resolver) + enc(version) + node(config),
+            secret,
+        )
         return "$pathHash/$optionsHash"
     }
-
-    // Convert all leaf values to strings recursively
-    @Suppress("UNCHECKED_CAST")
-    private fun stringify(map: Map<String, Any>): Map<String, Any> =
-        map.mapValues { (_, value) ->
-            when (value) {
-                is Map<*, *> -> stringify(value as Map<String, Any>)
-                else -> value.toString()
-            }
-        }
-
-    // Sort keys recursively
-    @Suppress("UNCHECKED_CAST")
-    private fun sortKeys(map: Map<String, Any>): Map<String, Any> =
-        map.toSortedMap().mapValues { (_, value) ->
-            when (value) {
-                is Map<*, *> -> sortKeys(value as Map<String, Any>)
-                else -> value
-            }
-        }
 }
 ```
 
@@ -1556,6 +1623,8 @@ Configure `filter`, `secret`, and `baseUrl` once at app level:
 // ImageConfig.kt — single source of truth
 object ImageConfig {
     val filter = "client"
+    val resolver = "default" // resolver configured for the filter
+    val version = "1"        // the filter's `version` option
     val secret = BuildConfig.IMAGE_SECRET
     val baseUrl = "/media"
 }
@@ -1576,10 +1645,12 @@ fun buildImageUrl(options: ImageUrlOptions): String {
     val name = options.path.substringAfterLast('/').substringBeforeLast('.')
 
     val config = mapOf(
-        options.type to mapOf(
-            "width" to options.width,
-            "height" to options.height,
-            "density" to options.density,
+        "processors" to mapOf(
+            options.type to mapOf(
+                "width" to options.width,
+                "height" to options.height,
+                "density" to options.density,
+            ),
         ),
         "output" to mapOf(
             "quality" to options.quality,
@@ -1587,7 +1658,10 @@ fun buildImageUrl(options: ImageUrlOptions): String {
         ),
     )
 
-    val signed = ImageSigner.sign(options.path, ImageConfig.secret, config)
+    val signed = ImageSigner.sign(
+        options.path, ImageConfig.secret, config,
+        filter = ImageConfig.filter, resolver = ImageConfig.resolver, version = ImageConfig.version,
+    )
     val (pathHash, optionsHash) = signed.split("/")
 
     val query = listOf(

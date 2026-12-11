@@ -227,6 +227,34 @@ class ChamberOrchestraImageExtensionTest extends TestCase
         self::assertTrue(true, 'No exception thrown for valid serializer formats');
     }
 
+    #[Test]
+    public function exposedFilterWithoutVersionThrows(): void
+    {
+        $container = $this->createMinimalContainer();
+        $container->loadFromExtension('chamber_orchestra_image', [
+            'filters' => ['client' => ['exposed' => true, 'secret' => 'client-secret']],
+        ]);
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessageMatches('/exposed and requires a non-empty "version"/');
+        $this->compileContainer($container);
+    }
+
+    #[Test]
+    public function exposedFilterWithVersionPasses(): void
+    {
+        $container = $this->createMinimalContainer();
+        $container->loadFromExtension('chamber_orchestra_image', [
+            'filters' => ['client' => ['exposed' => true, 'secret' => 'client-secret', 'version' => '1']],
+        ]);
+
+        $this->compileContainer($container);
+
+        /** @var array<string, array<string, mixed>> $filters */
+        $filters = $container->getParameter('chamber_orchestra_image.filters');
+        self::assertSame('1', $filters['client']['version']);
+    }
+
     private function createMinimalContainer(): ContainerBuilder
     {
         $container = new ContainerBuilder();

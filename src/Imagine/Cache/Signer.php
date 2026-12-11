@@ -11,65 +11,89 @@ declare(strict_types=1);
 
 namespace ChamberOrchestra\ImageBundle\Imagine\Cache;
 
+/**
+ * Signing protocol v2.
+ *
+ * Both halves of the hash (`pathHash/optionsHash`) are HMAC-SHA256 over a canonical,
+ * length-prefixed payload (see README "Signing protocol"):
+ *
+ *   pathHash    = H(enc("chamber-image-v2") enc("path")    enc(path) enc(filter))
+ *   optionsHash = H(enc("chamber-image-v2") enc("options") enc(path) enc(filter) enc(resolver) enc(version) node(config))
+ *
+ * where enc(s) = "<byte length>:<s>", node(array) = "m<count>:" + sorted(enc(key) node(value)) and
+ * node(scalar) = "s" enc((string) value). The options half binds the path, so halves of different
+ * signatures cannot be combined; the path half depends only on path and filter, so it stays a stable
+ * prefix for invalidating every variant of a source.
+ */
 readonly class Signer implements SignerInterface
 {
-    /**
-     * @param array<string, mixed> $config
-     */
-    public function sign(string $path, string $secret, array $config): string
-    {
-        return $this->signWith($path, $secret, $config);
-    }
-
-    public function getSignedPrefix(string $path, string $secret): string
-    {
-        return $this->hash($path, $secret);
-    }
+    private const string DOMAIN = 'chamber-image-v2';
 
     /**
-     * @param array<string, mixed> $config
+     * @param array<string, mixed>  $config
+     * @param array<string, string> $context filter, resolver and version (pipeline fingerprint) bound by the signature
      */
-    public function check(string $hash, string $path, string $secret, array $config): bool
+    public function sign(string $path, string $secret, array $config, array $context = []): string
     {
-        return \hash_equals($this->signWith($path, $secret, $config), $hash);
+        $path = \ltrim($path, '/');
+        $filter = $context['filter'] ?? '';
+
+        return $this->hash(self::enc(self::DOMAIN).self::enc('path').self::enc($path).self::enc($filter), $secret)
+            .'/'
+            .$this->hash(
+                self::enc(self::DOMAIN).self::enc('options').self::enc($path).self::enc($filter)
+                .self::enc($context['resolver'] ?? '').self::enc($context['version'] ?? '').self::node($config),
+                $secret,
+            );
     }
 
     /**
-     * @param array<string, mixed> $config
+     * @param array<string, string> $context
      */
-    private function signWith(string $path, string $secret, array $config): string
+    public function getSignedPrefix(string $path, string $secret, array $context = []): string
     {
-        $name = 'default';
-        if ($config) {
-            \array_walk_recursive($config, static function (mixed &$value): void {
-                $value = \is_scalar($value) ? (string) $value : '';
-            });
-
-            $this->recursiveKsort($config);
-            $name = \json_encode($config, \JSON_THROW_ON_ERROR);
-        }
-
-        return $this->hash($path, $secret).'/'.$this->hash($name, $secret);
+        return \explode('/', $this->sign($path, $secret, [], $context), 2)[0];
     }
 
-    private function hash(string $string, string $secret): string
+    /**
+     * @param array<string, mixed>  $config
+     * @param array<string, string> $context
+     */
+    public function check(string $hash, string $path, string $secret, array $config, array $context = []): bool
     {
-        $raw = \hash_hmac('sha256', \ltrim($string, '/'), $secret, true);
+        return \hash_equals($this->sign($path, $secret, $config, $context), $hash);
+    }
+
+    private function hash(string $payload, string $secret): string
+    {
+        $raw = \hash_hmac('sha256', $payload, $secret, true);
 
         // base64url encoding (RFC 4648 §5) — no character stripping needed
         return \substr(\rtrim(\strtr(\base64_encode($raw), '+/', '-_'), '='), 0, 16);
     }
 
-    /**
-     * @param array<array-key, mixed> $array
-     */
-    private function recursiveKsort(array &$array): void
+    private static function enc(string $value): string
     {
-        \ksort($array);
-        foreach ($array as &$value) {
-            if (\is_array($value)) {
-                $this->recursiveKsort($value);
-            }
+        return \strlen($value).':'.$value;
+    }
+
+    private static function node(mixed $value): string
+    {
+        if (!\is_array($value)) {
+            return 's'.self::enc(\is_scalar($value) ? (string) $value : '');
         }
+
+        $entries = [];
+        foreach ($value as $key => $item) {
+            $entries[(string) $key] = $item;
+        }
+        \ksort($entries, \SORT_STRING);
+
+        $out = 'm'.\count($entries).':';
+        foreach ($entries as $key => $item) {
+            $out .= self::enc((string) $key).self::node($item);
+        }
+
+        return $out;
     }
 }

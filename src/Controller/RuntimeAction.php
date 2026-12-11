@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace ChamberOrchestra\ImageBundle\Controller;
 
 use ChamberOrchestra\ImageBundle\Exception\NonExistingFilterException;
+use ChamberOrchestra\ImageBundle\Imagine\Cache\CacheManager;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\SignerInterface;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
 use ChamberOrchestra\ImageBundle\Service\FilterService;
@@ -60,9 +61,9 @@ class RuntimeAction
         }
 
         $filterSecret = $this->filterConfig->get($filter)['secret'];
-        $signingConfig = $output ? ['processors' => $processors, 'output' => $output] : $processors;
+        $signingConfig = CacheManager::normalizeSigningConfig(['processors' => $processors, 'output' => $output]);
 
-        if (true !== $this->signer->check($hash, $path, $filterSecret, $signingConfig)) {
+        if (true !== $this->signer->check($hash, $path, $filterSecret, $signingConfig, $this->filterConfig->getSigningContext($filter, $resolver))) {
             throw new BadRequestHttpException(\sprintf('Signed url does not pass the sign check for path "%s" and filter "%s" and runtime config %s', $path, $filter, \json_encode($signingConfig)));
         }
 

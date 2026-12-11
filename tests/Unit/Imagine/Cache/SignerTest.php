@@ -155,4 +155,82 @@ class SignerTest extends TestCase
         self::assertSame(16, \strlen($prefix));
         self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]{16}$/', $prefix);
     }
+
+    #[Test]
+    public function halvesOfDifferentSignaturesCannotBeCombined(): void
+    {
+        [$pathHash] = \explode('/', $this->signer->sign('a.jpg', 'secret', ['fit' => ['width' => 1]]));
+        [, $optionsHash] = \explode('/', $this->signer->sign('b.jpg', 'secret', ['fit' => ['width' => 2]]));
+
+        self::assertFalse($this->signer->check($pathHash.'/'.$optionsHash, 'a.jpg', 'secret', ['fit' => ['width' => 2]]));
+    }
+
+    #[Test]
+    public function contextIsBoundBySignature(): void
+    {
+        $context = ['filter' => 'thumbnail', 'resolver' => 'default', 'version' => '1'];
+        $hash = $this->signer->sign('a.jpg', 'secret', ['fit' => ['width' => 1]], $context);
+
+        self::assertTrue($this->signer->check($hash, 'a.jpg', 'secret', ['fit' => ['width' => 1]], $context));
+        foreach (['filter' => 'hero', 'resolver' => 's3', 'version' => '2'] as $key => $value) {
+            self::assertFalse(
+                $this->signer->check($hash, 'a.jpg', 'secret', ['fit' => ['width' => 1]], [$key => $value] + $context),
+                $key,
+            );
+        }
+    }
+
+    #[Test]
+    public function pathHalfIsStablePrefixIndependentOfConfigResolverAndVersion(): void
+    {
+        $context = ['filter' => 'thumbnail', 'resolver' => 'default', 'version' => '1'];
+
+        self::assertSame(
+            \explode('/', $this->signer->sign('/a.jpg', 'secret', ['fit' => ['width' => 1]], $context))[0],
+            $this->signer->getSignedPrefix('a.jpg', 'secret', ['filter' => 'thumbnail']),
+        );
+        self::assertNotSame(
+            $this->signer->getSignedPrefix('a.jpg', 'secret', ['filter' => 'thumbnail']),
+            $this->signer->getSignedPrefix('a.jpg', 'secret', ['filter' => 'hero']),
+        );
+    }
+
+    #[Test]
+    public function fieldBoundariesAreUnambiguous(): void
+    {
+        self::assertNotSame(
+            $this->signer->sign('a.jpg', 'secret', [], ['filter' => 'x', 'resolver' => 'y']),
+            $this->signer->sign('a.jpg', 'secret', [], ['filter' => 'xy', 'resolver' => '']),
+        );
+        self::assertNotSame(
+            $this->signer->sign('a.jpg', 'secret', ['a' => ['b' => '1']]),
+            $this->signer->sign('a.jpg', 'secret', ['a' => '1', 'b' => '1']),
+        );
+    }
+
+    #[Test]
+    public function scalarTypesAreCanonicalisedAsStringsAndKeysAreSorted(): void
+    {
+        self::assertSame(
+            $this->signer->sign('a.jpg', 'secret', ['fit' => ['width' => '800', 'height' => '600']]),
+            $this->signer->sign('a.jpg', 'secret', ['fit' => ['height' => 600, 'width' => 800]]),
+        );
+    }
+
+    /**
+     * Test vector shared with the README client implementations (TypeScript, Swift, Kotlin).
+     */
+    #[Test]
+    public function matchesTheDocumentedTestVector(): void
+    {
+        self::assertSame(
+            '6LlT6NfdwpMvhO76/6Y7BuxFd2Z-X-c7M',
+            $this->signer->sign(
+                '/scores/moonlight_sonata.jpg',
+                'client-secret',
+                ['processors' => ['fit' => ['width' => 800, 'height' => 600, 'density' => 2]], 'output' => ['quality' => 85, 'format' => 'webp']],
+                ['filter' => 'client', 'resolver' => 'default', 'version' => '1'],
+            ),
+        );
+    }
 }

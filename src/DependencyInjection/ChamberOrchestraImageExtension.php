@@ -124,6 +124,12 @@ final class ChamberOrchestraImageExtension extends ConfigurableExtension
                 if (null === $secret || '' === \trim($secret)) {
                     throw new InvalidConfigurationException(\sprintf('Filter "%s" is exposed and requires a non-empty "secret" different from the application secret.', $name));
                 }
+
+                // Clients sign the pipeline version, so it cannot be derived on the server.
+                $version = $filter['version'] ?? null;
+                if (!\is_string($version) && !\is_int($version) || '' === \trim((string) $version)) {
+                    throw new InvalidConfigurationException(\sprintf('Filter "%s" is exposed and requires a non-empty "version" (part of the client signing protocol, bump it when the filter pipeline changes).', $name));
+                }
             }
 
             $filter['secret'] ??= '%kernel.secret%';

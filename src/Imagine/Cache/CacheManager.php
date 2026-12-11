@@ -47,7 +47,7 @@ class CacheManager
         $path = \ltrim($path, '/');
         self::assertSafePath($path);
 
-        $rcPath = $this->getPath($path, $config, $filter);
+        $rcPath = $this->getPath($path, $config, $filter, $resolver);
 
         return $this->getResolver($filter, $resolver)->resolveIfStored($rcPath, $filter)
             ?? $this->generateUrl($path, $filter, $config, $resolver);
@@ -56,7 +56,7 @@ class CacheManager
     /**
      * @param array<string, mixed> $config
      */
-    public function getPath(string $path, array $config, string $filter): string
+    public function getPath(string $path, array $config, string $filter, ?string $resolver = null): string
     {
         /** @var array{path?: string, format?: string}|null $output */
         $output = $config['output'] ?? null;
@@ -65,7 +65,7 @@ class CacheManager
             return $output['path'];
         }
 
-        $hash = $this->signer->sign($path, $this->getFilterSecret($filter), self::normalizeSigningConfig($config));
+        $hash = $this->signer->sign($path, $this->getFilterSecret($filter), self::normalizeSigningConfig($config), $this->filterConfig->getSigningContext($filter, $resolver));
         $name = \pathinfo($path, \PATHINFO_FILENAME);
         $format = (string) ($output['format'] ?? \pathinfo($path, \PATHINFO_EXTENSION));
         $density = $this->extractDensity($config);
@@ -75,7 +75,7 @@ class CacheManager
 
     private function getPrefix(string $path, string $filter): string
     {
-        return $this->signer->getSignedPrefix($path, $this->getFilterSecret($filter));
+        return $this->signer->getSignedPrefix($path, $this->getFilterSecret($filter), $this->filterConfig->getSigningContext($filter));
     }
 
     /**
@@ -94,17 +94,13 @@ class CacheManager
             $params['resolver'] = $resolver;
         }
 
-        /** @var array<string, mixed> $processors */
-        $processors = $config['processors'] ?? $config;
-        $params['processors'] = $processors;
-
-        /** @var array<string, mixed>|null $output */
-        $output = $config['output'] ?? null;
-        if ($output) {
-            $params['output'] = $output;
+        $normalized = self::normalizeSigningConfig($config);
+        $params['processors'] = $normalized['processors'];
+        if ([] !== $normalized['output']) {
+            $params['output'] = $normalized['output'];
         }
 
-        $params['hash'] = $this->signer->sign($path, $this->getFilterSecret($filter), self::normalizeSigningConfig($config));
+        $params['hash'] = $this->signer->sign($path, $this->getFilterSecret($filter), self::normalizeSigningConfig($config), $this->filterConfig->getSigningContext($filter, $resolver));
 
         return $this->router->generate('_chamber_orchestra_image', $params, $referenceType);
     }
@@ -164,10 +160,7 @@ class CacheManager
      */
     private function extractDensity(array $config): int
     {
-        /** @var array<string, mixed> $processors */
-        $processors = $config['processors'] ?? $config;
-
-        foreach ($processors as $value) {
+        foreach (self::normalizeSigningConfig($config)['processors'] as $value) {
             if (\is_array($value) && \is_numeric($value['density'] ?? null)) {
                 return (int) $value['density'];
             }
@@ -182,23 +175,23 @@ class CacheManager
     }
 
     /**
-     * Extracts only the canonical keys (processors + output) for signing.
-     * This ensures the same hash regardless of extra convenience keys
-     * (e.g. top-level 'fill', 'fit') that ImageRuntime may leave in the config.
+     * Canonical signing payload: always `['processors' => ..., 'output' => ...]`, regardless of whether the
+     * caller passed the wrapped form or a flat processors map with an optional `output` key. Extra convenience
+     * keys are therefore not part of the signature.
      *
      * @param array<string, mixed> $config
      *
-     * @return array<string, mixed>
+     * @return array{processors: array<string, mixed>, output: array<string, mixed>}
      */
-    private static function normalizeSigningConfig(array $config): array
+    public static function normalizeSigningConfig(array $config): array
     {
         /** @var array<string, mixed> $processors */
-        $processors = $config['processors'] ?? $config;
+        $processors = $config['processors'] ?? \array_diff_key($config, ['output' => true]);
 
-        /** @var array<string, mixed>|null $output */
-        $output = $config['output'] ?? null;
+        /** @var array<string, mixed> $output */
+        $output = $config['output'] ?? [];
 
-        return $output ? ['processors' => $processors, 'output' => $output] : $processors;
+        return ['processors' => $processors, 'output' => $output];
     }
 
     /**

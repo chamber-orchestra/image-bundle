@@ -41,7 +41,7 @@ readonly class FilterService
      */
     public function processImage(string $path, string $filter, array $config, ?string $resolver = null): FilterResult
     {
-        $cachePath = $this->cacheManager->getPath($path, $config, $filter);
+        $cachePath = $this->cacheManager->getPath($path, $config, $filter, $resolver);
 
         if ($this->cacheManager->isStored($cachePath, $filter, $resolver)) {
             return FilterResult::resolved($this->cacheManager->getBrowserPath($path, $filter, $config, $resolver));
@@ -65,7 +65,7 @@ readonly class FilterService
      */
     public function getProcessedImageUrl(string $path, string $filter, array $config, ?string $resolver = null): string
     {
-        $cachePath = $this->cacheManager->getPath($path, $config, $filter);
+        $cachePath = $this->cacheManager->getPath($path, $config, $filter, $resolver);
         $url = $this->cacheManager->resolveIfStored($cachePath, $filter, $resolver);
 
         if (null === $url) {
