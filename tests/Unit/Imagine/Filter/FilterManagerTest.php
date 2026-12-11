@@ -254,7 +254,7 @@ class FilterManagerTest extends TestCase
 
         $this->imagine->expects($this->once())
             ->method('open')
-            ->with(__DIR__.'/../../../Fixtures/moonlight_sonata.jpg')
+            ->with(\realpath(__DIR__.'/../../../Fixtures/moonlight_sonata.jpg'))
             ->willReturn($image);
         $this->imagine->expects($this->never())->method('load');
 

@@ -141,6 +141,7 @@ final readonly class Configuration implements ConfigurationInterface
                     ->children()
                         ->integerNode('source_bytes')->defaultValue(52_428_800)->min(0)->end()
                         ->integerNode('svg_source_bytes')->info('Byte limit of an SVG source, which is parsed in memory; 0 = use source_bytes (50 MiB when that is 0 too)')->defaultValue(1_048_576)->min(0)->end()
+                        ->integerNode('svg_elements')->info('Most elements an SVG source may have: every element costs rendering time')->defaultValue(10_000)->min(1)->end()
                         ->integerNode('source_pixels')->info('width x height x frames')->defaultValue(100_000_000)->min(0)->end()
                         ->integerNode('source_frames')->defaultValue(100)->min(0)->end()
                         ->arrayNode('imagick')

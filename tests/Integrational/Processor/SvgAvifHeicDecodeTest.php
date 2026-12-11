@@ -74,6 +74,25 @@ class SvgAvifHeicDecodeTest extends TestCase
     }
 
     #[Test]
+    public function theRasterisedSizeIsTheMeasuredSizeWhateverTheViewBoxSays(): void
+    {
+        if ([] === \Imagick::queryFormats('SVG')) {
+            self::markTestSkipped('This ImageMagick has no SVG coder.');
+        }
+
+        foreach ([['width="40" viewBox="0 0 50 60"', 40, 60], ['height="40" viewBox="0 0 50 60"', 50, 40], ['width="10pt" height="10pt"', 14, 14], ['width="2em" height="2em"', 32, 32]] as [$attributes, $w, $h]) {
+            $clean = (new SourceLimits())->assertAcceptable(new Binary('<svg xmlns="http://www.w3.org/2000/svg" '.$attributes.'><rect width="3" height="3"/></svg>', 'image/svg+xml', 'svg'));
+            $size = (new \Imagine\Imagick\Imagine())->load((string) $clean)->getSize();
+
+            self::assertSame([$w, $h], [$size->getWidth(), $size->getHeight()], $attributes);
+        }
+
+        // the reviewer's case: ImageMagick would have rendered 16000x16000 from the 16000x160 that was measured
+        $this->expectException(SourceLimitExceededException::class);
+        (new SourceLimits())->assertAcceptable(new Binary('<svg xmlns="http://www.w3.org/2000/svg" width="16000" viewBox="0 0 1600000 16000"/>', 'image/svg+xml', 'svg'));
+    }
+
+    #[Test]
     public function anAcceptedSvgIsRasterisedToTheDeclaredSizeThroughTheFilterManager(): void
     {
         if ([] === \Imagick::queryFormats('SVG')) {

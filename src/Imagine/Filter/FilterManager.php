@@ -15,6 +15,7 @@ use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
 use ChamberOrchestra\ImageBundle\Binary\FileBinaryInterface;
 use ChamberOrchestra\ImageBundle\Exception\InvalidArgumentException;
 use ChamberOrchestra\ImageBundle\Exception\RuntimeException;
+use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\PostProcessor\PostProcessorInterface;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\Processor\ProcessorInterface;
 use ChamberOrchestra\ImageBundle\Model\Binary;
@@ -133,7 +134,15 @@ class FilterManager
         }
 
         if ($binary instanceof FileBinaryInterface) {
-            return $this->imagine->open($binary->getPath());
+            // An absolute, resolved path starts with "/": ImageMagick cannot read it as a coder prefix (msl:, label:, @list, ...)
+            // or a "-" option. The residual window between the check above and this open (a file swapped in between) is that of
+            // any path based reader; sources live in storage the application controls.
+            $path = \realpath($binary->getPath());
+            if (false === $path) {
+                throw new UnsupportedSourceFormatException('Source image format is not allowed.');
+            }
+
+            return $this->imagine->open($path);
         }
 
         return $this->imagine->load($binary->getContent());

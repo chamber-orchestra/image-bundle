@@ -31,6 +31,7 @@ readonly class SourceLimits
      * @param array{memory?: ?int, map?: ?int, area?: ?int, disk?: ?int} $imagick     ImageMagick resource limits (bytes / pixels), null = leave the policy value
      * @param list<string>                                               $formats     allowed source formats: png, webp, jpeg, svg, avif, heic, gif
      * @param int                                                        $maxSvgBytes byte limit of an SVG source (it is parsed in memory); 0 = use $maxBytes, or 50 MiB when that is 0 too
+     * @param int                                                        $maxSvgElements most elements an SVG may have: every element costs rendering time
      */
     public function __construct(
         private int $maxBytes = self::DEFAULT_BYTES,
@@ -39,6 +40,7 @@ readonly class SourceLimits
         private array $imagick = [],
         private array $formats = ['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'],
         private int $maxSvgBytes = 1_048_576,
+        private int $maxSvgElements = 10_000,
     ) {
     }
 
@@ -96,8 +98,14 @@ readonly class SourceLimits
         }
 
         if ('svg' === $format) {
-            [$clean, $dimensions] = SvgInspector::inspect($read(0, $size));
-            $this->assertPixels($dimensions, 1);
+            [$clean, $dimensions, $images] = SvgInspector::inspect($read(0, $size), $this->maxSvgElements);
+            $pixels = $this->pixelsOf($dimensions, 1);
+            foreach ($images as $image) {
+                // an embedded image is a source of its own: same format allowlist, same header checks, one shared pixel budget
+                $readImage = static fn (int $offset, int $length): string => \substr($image, $offset, $length);
+                $pixels += $this->rasterPixels($readImage, \strlen($image), null, $this->detectFormat($readImage, \strlen($image), true));
+            }
+            $this->assertPixels($pixels);
 
             return $clean;
         }
@@ -114,20 +122,36 @@ readonly class SourceLimits
                     $dimensions = [$info[0], $info[1]];
                 }
             }
-            $this->assertPixels([(float) $dimensions[0], (float) $dimensions[1]], 1);
+            $this->assertPixels($this->pixelsOf([(float) $dimensions[0], (float) $dimensions[1]], 1));
 
             return null;
         }
 
+        $this->assertPixels($this->rasterPixels($read, $size, $file, $format));
+
+        return null;
+    }
+
+    /**
+     * Validates the header of a PNG, JPEG, WebP or GIF and returns its pixels (width x height x frames).
+     *
+     * @param \Closure(int, int): string $read
+     *
+     * @throws UnsupportedSourceFormatException
+     * @throws SourceLimitExceededException
+     */
+    private function rasterPixels(\Closure $read, int $size, ?string $file, string $format): float
+    {
         $type = match ($format) {
             'png' => \IMAGETYPE_PNG,
             'jpeg' => \IMAGETYPE_JPEG,
             'webp' => \IMAGETYPE_WEBP,
-            default => \IMAGETYPE_GIF,
+            'gif' => \IMAGETYPE_GIF,
+            default => throw new UnsupportedSourceFormatException('Source image format is not allowed.'),
         };
 
         if ($this->maxPixels <= 0 && $this->maxFrames <= 0) {
-            return null;
+            return 0.0;
         }
 
         $info = null !== $file ? @\getimagesize($file) : @\getimagesizefromstring($read(0, $size));
@@ -145,26 +169,28 @@ readonly class SourceLimits
             throw new SourceLimitExceededException(\sprintf('Source image has more than %d frames (limit %d).', $this->maxFrames, $this->maxFrames));
         }
 
-        $this->assertPixels([(float) $info[0], (float) $info[1]], \max(1, $frames));
-
-        return null;
+        return $this->pixelsOf([(float) $info[0], (float) $info[1]], \max(1, $frames));
     }
 
     /**
      * @param ?array{float, float} $dimensions
      */
-    private function assertPixels(?array $dimensions, int $frames): void
+    private function pixelsOf(?array $dimensions, int $frames): float
     {
         if ($this->maxPixels <= 0) {
-            return;
+            return 0.0;
         }
         if (null === $dimensions) {
             throw new SourceLimitExceededException('Source image dimensions could not be determined from its header.');
         }
 
-        $pixels = $dimensions[0] * $dimensions[1] * $frames;
-        if ($pixels > $this->maxPixels) {
-            throw new SourceLimitExceededException(\sprintf('Source image has %dx%d pixels x %d frame(s), the limit is %d pixels.', $dimensions[0], $dimensions[1], $frames, $this->maxPixels));
+        return $dimensions[0] * $dimensions[1] * $frames;
+    }
+
+    private function assertPixels(float $pixels): void
+    {
+        if ($this->maxPixels > 0 && $pixels > $this->maxPixels) {
+            throw new SourceLimitExceededException(\sprintf('Source image has %.0f pixels, the limit is %d pixels.', $pixels, $this->maxPixels));
         }
     }
 
@@ -176,7 +202,7 @@ readonly class SourceLimits
      *
      * @throws UnsupportedSourceFormatException
      */
-    private function detectFormat(\Closure $read, int $size): string
+    private function detectFormat(\Closure $read, int $size, bool $embedded = false): string
     {
         $head = $read(0, 12);
 
@@ -185,6 +211,7 @@ readonly class SourceLimits
             \str_starts_with($head, "\xFF\xD8\xFF") => 'jpeg',
             12 === \strlen($head) && 'RIFF' === \substr($head, 0, 4) && 'WEBP' === \substr($head, 8, 4) => 'webp',
             \str_starts_with($head, 'GIF87a'), \str_starts_with($head, 'GIF89a') => 'gif',
+            $embedded => null, // a data: image is a raster; nothing else (SVG, AVIF, HEIC) may be nested
             default => IsoBmffInspector::detect($read, $size) ?? (\preg_match('/^(?:\xEF\xBB\xBF)?\s*</', $read(0, 16)) ? 'svg' : null),
         };
 

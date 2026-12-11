@@ -51,7 +51,8 @@ trait ImageControllerTrait
         } catch (NotLoadableException) {
             return $this->redirectToDefaultOrNotFound($filterService->getDefaultImageUrl($filter), $path);
         } catch (SourceLimitExceededException|UnsupportedSourceFormatException $e) {
-            throw new HttpException(422, \sprintf('Source image for path "%s" is not processable: %s', $path, $e->getMessage()), $e);
+            // neither the path nor the limits go to the client; the exception, with both, stays as the previous one for the logs
+            throw new HttpException(422, 'Source image is not processable.', $e);
         } catch (ExceptionInterface $e) {
             throw new HttpException(500, \sprintf('Unable to create image for path "%s" and filter "%s". Reason: %s', $path, $filter, $e->getMessage()), $e);
         }
@@ -73,7 +74,14 @@ trait ImageControllerTrait
 
     protected function respondWithSourceBinary(BinaryInterface $binary): Response
     {
-        $headers = ['Content-Type' => $binary->getMimeType(), 'Cache-Control' => 'private, no-store'];
+        // The raw source may be an SVG served from the application origin: sandboxed, it can still be shown in an <img> but a
+        // directly opened document cannot run script or load anything; nosniff keeps the browser from guessing another type.
+        $headers = [
+            'Content-Type' => $binary->getMimeType(),
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        ];
 
         if ($binary instanceof FileBinaryInterface) {
             $response = new SourceFileResponse($binary);

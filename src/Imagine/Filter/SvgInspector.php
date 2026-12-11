@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace ChamberOrchestra\ImageBundle\Imagine\Filter;
 
+use ChamberOrchestra\ImageBundle\Exception\SourceLimitExceededException;
 use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 
 /**
@@ -23,23 +24,29 @@ use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
  * encoding. The byte size is bounded by the caller before this class sees the content.
  *
  * Refused: script, foreignObject, iframe, embed, object, audio, video; on* attributes; javascript: values; every
- * href / xlink:href / CSS url() that is not a #fragment or a data:image/png|jpeg|gif|webp;base64 URI whose payload starts
- * with the signature of that format; @import; animate/set of an href attribute.
+ * attribute whose name contains "href" and every CSS url() that is not a #fragment or a data:image/png|jpeg|gif|webp;base64
+ * URI; @import; animate/set of an href attribute. Names are compared lower-cased and without their prefix, declared or not:
+ * with an undeclared prefix libxml keeps "xlink:href" as the local name, ImageMagick still honours it. The decoded data
+ * images are returned to the caller, which validates them like any other source (format, pixels) and counts them.
  */
 final class SvgInspector
 {
     private const NS = 'http://www.w3.org/2000/svg';
     private const FORBIDDEN_ELEMENTS = ['script', 'foreignobject', 'iframe', 'embed', 'object', 'audio', 'video'];
     private const FORBIDDEN_TEXT = ['javascript:', 'vbscript:', '@import', 'image-set(', 'expression('];
+    private const MAX_DATA_IMAGES = 16;
     private const UNITS = ['' => 1.0, 'px' => 1.0, 'pt' => 4 / 3, 'pc' => 16.0, 'mm' => 96 / 25.4, 'cm' => 96 / 2.54, 'in' => 96.0, 'em' => 16.0, 'ex' => 8.0];
 
     /**
-     * @return array{string, ?array{float, float}} the re-serialised root element (what must be rasterised: no prolog, comments
-     *                                             or processing instructions) and its size in pixels, null when it cannot be determined
+     * @return array{string, ?array{float, float}, list<string>} the re-serialised root element (what must be rasterised: no
+     *                                                           prolog, comments or processing instructions, the size written
+     *                                                           explicitly), its size in pixels (null when it cannot be
+     *                                                           determined) and the decoded data: images
      *
      * @throws UnsupportedSourceFormatException
+     * @throws SourceLimitExceededException
      */
-    public static function inspect(string $xml): array
+    public static function inspect(string $xml, int $maxElements = 10_000): array
     {
         if (\str_contains($xml, "\0") || \str_starts_with($xml, "\xFF\xFE") || \str_starts_with($xml, "\xFE\xFF")
             || \preg_match('/<!(DOCTYPE|ENTITY)/i', $xml)
@@ -62,38 +69,65 @@ final class SvgInspector
             self::refuse();
         }
 
-        foreach ($dom->getElementsByTagName('*') as $element) {
-            self::checkElement($element);
+        $elements = $dom->getElementsByTagName('*');
+        if ($elements->length > $maxElements) {
+            throw new SourceLimitExceededException('Source image has too many elements.');
         }
 
-        return [(string) $dom->saveXML($root), self::size($root)];
+        $images = [];
+        foreach ($elements as $element) {
+            self::checkElement($element, $images);
+        }
+
+        $size = self::size($root);
+        if (null !== $size) {
+            // ImageMagick renders exactly this, whatever it would derive from the viewBox
+            $root->setAttribute('width', \number_format($size[0], 0, '', ''));
+            $root->setAttribute('height', \number_format($size[1], 0, '', ''));
+        }
+
+        return [(string) $dom->saveXML($root), $size, $images];
     }
 
-    private static function checkElement(\DOMElement $element): void
+    /**
+     * Lower-cased name without any prefix: libxml keeps an undeclared prefix in the local name, so the qualified name is cut.
+     */
+    private static function bare(string $name): string
     {
-        $name = \strtolower($element->localName ?? '');
+        return \strtolower(\substr(\strrchr(':'.$name, ':') ?: $name, 1));
+    }
+
+    /**
+     * @param list<string> $images
+     */
+    private static function checkElement(\DOMElement $element, array &$images): void
+    {
+        $name = self::bare($element->nodeName);
         if (\in_array($name, self::FORBIDDEN_ELEMENTS, true)) {
             self::refuse();
         }
         if ('style' === $name) {
-            self::checkText($element->textContent, true);
+            self::checkText($element->textContent, true, $images);
         }
 
         foreach ($element->attributes ?? [] as $attribute) {
-            $attr = \strtolower($attribute->localName ?? '');
+            $attr = self::bare($attribute->nodeName);
             if (\str_starts_with($attr, 'on')
                 || ('attributename' === $attr && \str_contains(\strtolower($attribute->value), 'href'))
             ) {
                 self::refuse();
             }
-            if ('href' === $attr) {
-                self::checkReference($attribute->value);
+            if (\str_contains($attr, 'href')) {
+                self::checkReference($attribute->value, $images);
             }
-            self::checkText($attribute->value, 'style' === $attr);
+            self::checkText($attribute->value, 'style' === $attr, $images);
         }
     }
 
-    private static function checkText(string $text, bool $css): void
+    /**
+     * @param list<string> $images
+     */
+    private static function checkText(string $text, bool $css, array &$images): void
     {
         $flat = \strtolower((string) \preg_replace('/[\s\x00-\x1f]+/', '', $text));
         foreach (self::FORBIDDEN_TEXT as $needle) {
@@ -104,23 +138,30 @@ final class SvgInspector
         if ($css && \str_contains($text, '\\')) {
             self::refuse(); // CSS escapes can spell out any of the above
         }
-        if (\preg_match_all('/url\(\s*(["\']?)(.*?)\1\s*\)/is', $text, $matches)) {
+        if (\preg_match_all('/url\s*\(\s*(["\']?)(.*?)\1\s*\)/is', $text, $matches)) {
             foreach ($matches[2] as $reference) {
-                self::checkReference($reference);
+                self::checkReference($reference, $images);
             }
         }
     }
 
-    private static function checkReference(string $value): void
+    /**
+     * @param list<string> $images
+     */
+    private static function checkReference(string $value, array &$images): void
     {
         $value = \trim($value);
         if (\preg_match('/^#[^\s]+$/', $value)) {
             return;
         }
-        if (\preg_match('~^data:image/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=\s]*)$~i', $value, $m)) {
-            $head = (string) \base64_decode(\substr((string) \preg_replace('/\s+/', '', $m[2]), 0, 24), true);
-            $signature = ['png' => "\x89PNG", 'jpeg' => "\xFF\xD8\xFF", 'gif' => 'GIF8', 'webp' => 'RIFF'][\strtolower($m[1])];
-            if (\str_starts_with($head, $signature)) {
+        if (\preg_match('~^data:image/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=\s]*)$~i', $value, $m)) {
+            $payload = \base64_decode((string) \preg_replace('/\s+/', '', $m[1]), true);
+            if (false !== $payload && '' !== $payload) {
+                if (\count($images) >= self::MAX_DATA_IMAGES) {
+                    throw new SourceLimitExceededException('Source image has too many embedded images.');
+                }
+                $images[] = $payload; // the format and the size are validated by the caller from the bytes themselves
+
                 return;
             }
         }
@@ -148,13 +189,25 @@ final class SvgInspector
         $size = match (true) {
             null !== $w && null !== $h => [$w, $h],
             null === $box => null,
-            null !== $w => [$w, $w * $box[1] / $box[0]],
-            null !== $h => [$h * $box[0] / $box[1], $h],
+            // the spec derives the missing side from the aspect ratio, ImageMagick takes the viewBox side as it is: the larger wins
+            null !== $w => self::larger([$w, $w * $box[1] / $box[0]], [$w, $box[1]]),
+            null !== $h => self::larger([$h * $box[0] / $box[1], $h], [$box[0], $h]),
             default => $box,
         };
 
         // width="100000" style values, NAN and INF all fail the range check
         return null !== $size && \is_finite($size[0] * $size[1]) && $size[0] > 0 && $size[1] > 0 ? [\ceil(\round($size[0], 6)), \ceil(\round($size[1], 6))] : null;
+    }
+
+    /**
+     * @param array{float, float} $a
+     * @param array{float, float} $b
+     *
+     * @return array{float, float}
+     */
+    private static function larger(array $a, array $b): array
+    {
+        return $a[0] * $a[1] >= $b[0] * $b[1] ? $a : $b;
     }
 
     /**

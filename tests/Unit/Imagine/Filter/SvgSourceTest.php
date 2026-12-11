@@ -47,6 +47,33 @@ class SvgSourceTest extends TestCase
         (new Filesystem())->remove($this->dir);
     }
 
+    private static function png(int $w = 1, int $h = 1): string
+    {
+        $chunk = static fn (string $t, string $d): string => \pack('N', \strlen($d)).$t.$d.\pack('N', \crc32($t.$d));
+
+        return "\x89PNG\r\n\x1a\n".$chunk('IHDR', \pack('NNCCCCC', $w, $h, 8, 0, 0, 0, 0)).$chunk('IDAT', (string) \gzcompress($w * $h > 1_000_000 ? '' : \str_repeat("\0", $h * ($w + 1)))).$chunk('IEND', '');
+    }
+
+    private static function jpeg(): string
+    {
+        return "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xC0\x00\x0B\x08\x00\x01\x00\x01\x01\x01\x11\x00\xFF\xD9";
+    }
+
+    private static function gif(): string
+    {
+        return 'GIF89a'.\pack('vv', 1, 1)."\x00\x00\x00;";
+    }
+
+    private static function webp(): string
+    {
+        return (string) \base64_decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
+    }
+
+    private static function data(string $bytes, string $type = 'png'): string
+    {
+        return 'data:image/'.$type.';base64,'.\base64_encode($bytes);
+    }
+
     private static function svg(string $attributes = 'viewBox="0 0 10 10"', string $body = ''): string
     {
         return '<svg '.self::NS.' '.self::XLINK.' '.$attributes.'>'.$body.'</svg>';
@@ -73,8 +100,9 @@ class SvgSourceTest extends TestCase
         yield 'processing instruction before the root' => ['<?xml version="1.0"?><?xml-stylesheet href="http://evil.example/a.css"?>'.self::svg('viewBox="0 0 100 50"'), 5000];
         yield 'whitespace before the root' => ["\n\t ".self::svg('viewBox="0 0 100 50"'), 5000];
         yield 'internal fragment references' => [self::svg('viewBox="0 0 100 50"', '<defs><linearGradient id="g"/><path id="p" d="M0 0"/></defs><use href="#p"/><use xlink:href="#p"/><rect fill="url(#g)" style="fill:url(#g);stroke:url( \'#g\' )"/>'), 5000];
-        yield 'data png image' => [self::svg('viewBox="0 0 100 50"', '<image href="data:image/png;base64,'.\base64_encode("\x89PNG\r\n\x1a\n".\str_repeat("\0", 16)).'" width="1" height="1"/>'), 5000];
-        yield 'data jpeg image' => [self::svg('viewBox="0 0 100 50"', '<image xlink:href="data:image/jpeg;base64,'.\base64_encode("\xFF\xD8\xFF\xE0".\str_repeat("\0", 16)).'"/>'), 5000];
+        yield 'data png image counts its pixels' => [self::svg('viewBox="0 0 100 50"', '<image href="'.self::data(self::png(3, 2)).'" width="1" height="1"/>'), 5006];
+        yield 'data jpeg image' => [self::svg('viewBox="0 0 100 50"', '<image xlink:href="'.self::data(self::jpeg(), 'jpeg').'"/>'), 5001];
+        yield 'data webp image' => [self::svg('viewBox="0 0 100 50"', '<image href="'.self::data(self::webp(), 'webp').'"/>'), 5001];
         yield 'style element and text' => [self::svg('viewBox="0 0 100 50"', '<style>.a{fill:red}</style><text>hi</text>'), 5000];
         yield 'CDATA style' => [self::svg('viewBox="0 0 100 50"', '<style><![CDATA[.a > b {fill:red}]]></style>'), 5000];
         yield 'namespace prefix' => ['<s:svg xmlns:s="http://www.w3.org/2000/svg" viewBox="0 0 100 50"/>', 5000];
@@ -148,6 +176,26 @@ class SvgSourceTest extends TestCase
         yield 'PDF with an svg body' => ['%PDF-1.4 '.self::svg()];
         yield 'MVG polyglot' => ["push graphic-context\nviewbox 0 0 640 480\nfill 'url(https://evil.example/x.jpg)'\npop graphic-context"];
         yield 'MSL polyglot' => ['<?xml version="1.0"?><image><read filename="http://evil.example/x"/></image>'];
+        yield 'xlink:href with an undeclared prefix' => ['<svg '.self::NS.' width="20" height="20"><image width="20" height="20" xlink:href="/tmp/secret.png"/></svg>'];
+        yield 'XLINK:HREF uppercase, undeclared' => ['<svg '.self::NS.' width="20" height="20"><image XLINK:HREF="/tmp/secret.png"/></svg>'];
+        yield 'HREF uppercase' => [self::svg('viewBox="0 0 10 10"', '<image HREF="/tmp/secret.png"/>')];
+        yield 'href behind two prefixes' => ['<svg '.self::NS.' width="20" height="20"><image foo:xlink:href="/tmp/secret.png"/></svg>'];
+        yield 'undeclared prefix on href of a use' => ['<svg '.self::NS.' width="20" height="20"><use a:href="/tmp/x.svg#a"/></svg>'];
+        yield 'xlink:image element, undeclared' => ['<svg '.self::NS.' width="20" height="20"><xlink:image href="/tmp/secret.png"/></svg>'];
+        yield 'svg:script undeclared prefix' => ['<svg '.self::NS.' width="20" height="20"><svg:script>1</svg:script></svg>'];
+        yield 'Script mixed case' => [self::svg('viewBox="0 0 10 10"', '<Script>1</Script>')];
+        yield 'FOREIGNOBJECT uppercase' => [self::svg('viewBox="0 0 10 10"', '<FOREIGNOBJECT/>')];
+        yield 'foreignObject undeclared prefix' => ['<svg '.self::NS.' width="20" height="20"><x:foreignObject/></svg>'];
+        yield 'ONLOAD uppercase' => [self::svg('viewBox="0 0 10 10"', '<rect ONLOAD="1"/>')];
+        yield 'onload with a prefix' => [self::svg('viewBox="0 0 10 10"', '<rect x:onload="1"/>')];
+        yield 'filter url' => [self::svg('viewBox="0 0 10 10"', '<rect filter="url(/tmp/x.svg#f)"/>')];
+        yield 'mask url uppercase' => [self::svg('viewBox="0 0 10 10"', '<rect mask="URL(/tmp/x.svg#f)"/>')];
+        yield 'clip-path url' => [self::svg('viewBox="0 0 10 10"', '<rect clip-path="url(file:///etc/passwd)"/>')];
+        yield 'marker url' => [self::svg('viewBox="0 0 10 10"', '<path marker-start="url(http://evil.example/m.svg#m)"/>')];
+        yield 'stroke url' => [self::svg('viewBox="0 0 10 10"', '<path stroke="url(/tmp/x.svg#m)"/>')];
+        yield 'data gif image is not allowed without gif' => [self::svg('viewBox="0 0 10 10"', '<image href="'.self::data(self::gif(), 'gif').'"/>')];
+        yield 'data webp with a plain RIFF payload' => [self::svg('viewBox="0 0 10 10"', '<image href="'.self::data('RIFF'.\pack('V', 12).'WAVEfmt '.\str_repeat("\0", 8), 'webp').'"/>')];
+        yield 'data png with invalid base64' => [self::svg('viewBox="0 0 10 10"', '<image href="data:image/png;base64,iVBORw0K!!!!"/>')];
         yield 'not well formed' => ['<svg '.self::NS.' viewBox="0 0 10 10"><g></svg>'];
         yield 'NUL byte' => [self::svg('viewBox="0 0 10 10"', "<g\0/>")];
         yield 'UTF-16 BOM' => ["\xFF\xFE<\0s\0v\0g\0/\0>\0"];
@@ -164,6 +212,12 @@ class SvgSourceTest extends TestCase
     {
         yield 'width and height 100000' => [self::svg('width="100000" height="100000"')];
         yield 'viewBox bomb' => [self::svg('viewBox="0 0 100000 100000"')];
+        yield 'width only against a wide viewBox (rendered as 16000x16000)' => [self::svg('width="16000" viewBox="0 0 1600000 16000"')];
+        yield 'height only against a tall viewBox' => [self::svg('height="16000" viewBox="0 0 16000 1600000"')];
+        yield 'too many elements' => [self::svg('viewBox="0 0 1 1"', \str_repeat('<g/>', 10_001))];
+        yield 'too many data images' => [self::svg('viewBox="0 0 1 1"', \str_repeat('<image href="'.self::data(self::png()).'"/>', 17))];
+        yield 'data png with a signature and a broken header' => [self::svg('viewBox="0 0 10 10"', '<image href="'.self::data("\x89PNG\r\n\x1a\n".\str_repeat("\0", 16)).'"/>')];
+        yield 'data image bomb' => [self::svg('viewBox="0 0 1 1"', '<image href="'.self::data(self::png(20000, 20000)).'"/>')];
         yield 'viewBox bomb with width only' => [self::svg('width="100000" viewBox="0 0 1 1"')];
         yield 'in units' => [self::svg('width="1000in" height="1000in"')];
         yield 'exponent' => [self::svg('width="1e9" height="1e9"')];
@@ -356,6 +410,62 @@ class SvgSourceTest extends TestCase
 
         $this->expectExceptionMessage('stop');
         $this->manager($imagine)->applyFilter(new FileBinary($this->write($source, 'a.svg'), 'image/svg+xml', 'svg'), 'f');
+    }
+
+    #[Test]
+    public function dataImagesAndTheRasterShareOnePixelBudget(): void
+    {
+        $svg = self::svg('width="10" height="10"', '<image href="'.self::data(self::png(6, 6)).'"/><image href="'.self::data(self::png(6, 6)).'"/>');
+
+        (new SourceLimits(maxPixels: 172))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+        $this->expectException(SourceLimitExceededException::class);
+        (new SourceLimits(maxPixels: 171))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+    }
+
+    #[Test]
+    public function aDataImageOfAnUnlistedFormatIsRefusedButAllowedWithTheFormat(): void
+    {
+        $svg = self::svg('viewBox="0 0 10 10"', '<image href="'.self::data(self::gif(), 'gif').'"/>');
+
+        self::assertNotNull((new SourceLimits(formats: ['svg', 'gif']))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg')));
+        $this->expectException(UnsupportedSourceFormatException::class);
+        (new SourceLimits(formats: ['svg', 'png']))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+    }
+
+    #[Test]
+    public function theElementCapIsConfigurable(): void
+    {
+        $svg = self::svg('viewBox="0 0 1 1"', \str_repeat('<g/>', 20));
+
+        self::assertNotNull((new SourceLimits(maxSvgElements: 21))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg')));
+        $this->expectException(SourceLimitExceededException::class);
+        (new SourceLimits(maxSvgElements: 20))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+    }
+
+    #[Test]
+    public function theRenderedSizeIsWrittenExplicitlyOnTheRoot(): void
+    {
+        $clean = (string) (new SourceLimits())->assertAcceptable(new Binary(self::svg('width="200" viewBox="0 0 100 50"', '<rect/>'), 'image/svg+xml', 'svg'));
+        $root = (new \DOMDocument());
+        $root->loadXML($clean);
+
+        self::assertSame('200', $root->documentElement?->getAttribute('width'));
+        self::assertSame('100', $root->documentElement?->getAttribute('height'));
+
+        $clean = (string) (new SourceLimits())->assertAcceptable(new Binary(self::svg('viewBox="0 0 100 50"'), 'image/svg+xml', 'svg'));
+        self::assertStringContainsString('width="100"', $clean);
+        self::assertStringContainsString('height="50"', $clean);
+    }
+
+    #[Test]
+    public function aPathIsNeverHandedToTheDecoderRelative(): void
+    {
+        $png = $this->write(self::png(), 'a.png');
+        $imagine = $this->createMock(ImagineInterface::class);
+        $imagine->expects(self::once())->method('open')->with(\realpath($png))->willThrowException(new \RuntimeException('stop'));
+
+        $this->expectExceptionMessage('stop');
+        $this->manager($imagine)->applyFilter(new FileBinary($this->dir.'/./a.png', 'image/png', 'png'), 'f');
     }
 
     private function manager(ImagineInterface $imagine): FilterManager
