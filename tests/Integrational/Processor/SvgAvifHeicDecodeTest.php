@@ -11,12 +11,15 @@ declare(strict_types=1);
 
 namespace Tests\Integrational\Processor;
 
+use ChamberOrchestra\ImageBundle\Exception\InvalidArgumentException;
 use ChamberOrchestra\ImageBundle\Exception\SourceLimitExceededException;
+use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterManager;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\SourceLimits;
 use ChamberOrchestra\ImageBundle\Model\Binary;
 use ChamberOrchestra\ImageBundle\Model\FileBinary;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ServiceLocator;
@@ -114,6 +117,106 @@ class SvgAvifHeicDecodeTest extends TestCase
             $info = \getimagesizefromstring($out->getContent());
             self::assertIsArray($info);
             self::assertSame([60, 40, \IMAGETYPE_PNG], [$info[0], $info[1], $info[2]]);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{bool}> from a file / from a string
+     */
+    public static function sources(): iterable
+    {
+        yield 'string' => [false];
+        yield 'file' => [true];
+    }
+
+    private function manager(?string $format = null): FilterManager
+    {
+        return new FilterManager(
+            new FilterConfiguration(['f' => ['resolver' => 'default', 'loader' => 'default', 'secret' => 's', 'async' => false, 'exposed' => false, 'processors' => [], 'post_processors' => [], 'output' => null === $format ? [] : ['format' => $format]]]),
+            new ServiceLocator([]),
+            new ServiceLocator([]),
+            new \Imagine\Imagick\Imagine(),
+            new MimeTypes(),
+            new SourceLimits(),
+        );
+    }
+
+    private function svgBinary(string $svg, bool $file): Binary|FileBinary
+    {
+        return $file ? new FileBinary($this->write($svg), 'image/svg+xml', 'svg') : new Binary($svg, 'image/svg+xml', 'svg');
+    }
+
+    #[Test]
+    #[DataProvider('sources')]
+    public function anSvgSourceWithoutAnOutputFormatYieldsAPng(bool $file): void
+    {
+        if ([] === \Imagick::queryFormats('SVG')) {
+            self::markTestSkipped('This ImageMagick has no SVG coder.');
+        }
+
+        $out = $this->manager()->applyFilter($this->svgBinary('<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="#f00"/></svg>', $file), 'f');
+
+        self::assertSame('png', $out->getFormat());
+        self::assertSame('image/png', $out->getMimeType());
+        self::assertStringStartsWith("\x89PNG", $out->getContent());
+    }
+
+    #[Test]
+    #[DataProvider('sources')]
+    public function anSvgOutputFormatIsRefusedForEverySource(bool $file): void
+    {
+        if ([] === \Imagick::queryFormats('SVG')) {
+            self::markTestSkipped('This ImageMagick has no SVG coder.');
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->manager('svg')->applyFilter($this->svgBinary('<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>', $file), 'f');
+    }
+
+    #[Test]
+    public function aRasterOutputFormatIsKeptForAnSvgSource(): void
+    {
+        if ([] === \Imagick::queryFormats('SVG')) {
+            self::markTestSkipped('This ImageMagick has no SVG coder.');
+        }
+
+        $out = $this->manager('jpeg')->applyFilter($this->svgBinary('<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>', false), 'f');
+        self::assertSame('jpeg', $out->getFormat());
+        self::assertStringStartsWith("\xFF\xD8", $out->getContent());
+    }
+
+    #[Test]
+    #[DataProvider('sources')]
+    public function aSourceThatPassesTheChecksButCannotBeDecodedIsNotProcessable(bool $file): void
+    {
+        if ([] === \Imagick::queryFormats('SVG')) {
+            self::markTestSkipped('This ImageMagick has no SVG coder.');
+        }
+
+        // accepted by the inspector (a fragment reference), refused by ImageMagick while it loads
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><g id="a"><image href="#a" width="3" height="3"/></g></svg>';
+        try {
+            $this->manager()->applyFilter($this->svgBinary($svg, $file), 'f');
+            self::fail('ImageMagick was expected to fail on this document.');
+        } catch (UnsupportedSourceFormatException $e) {
+            self::assertSame('Source image format is not allowed.', $e->getMessage());
+            self::assertNotNull($e->getPrevious());
+        }
+    }
+
+    #[Test]
+    public function aCorruptRasterThatPassesTheHeaderChecksIsNotProcessable(): void
+    {
+        $chunk = static fn (string $t, string $d): string => \pack('N', \strlen($d)).$t.$d.\pack('N', \crc32($t.$d));
+        $png = "\x89PNG\r\n\x1a\n".$chunk('IHDR', \pack('NNCCCCC', 4, 4, 8, 0, 0, 0, 0)).$chunk('IDAT', 'not a zlib stream').$chunk('IEND', '');
+
+        foreach ([new Binary($png, 'image/png', 'png'), new FileBinary($this->write($png), 'image/png', 'png')] as $binary) {
+            try {
+                $this->manager('png')->applyFilter($binary, 'f');
+                self::fail('A corrupt PNG must not decode.');
+            } catch (UnsupportedSourceFormatException $e) {
+                self::assertNotNull($e->getPrevious());
+            }
         }
     }
 

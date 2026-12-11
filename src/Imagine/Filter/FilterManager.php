@@ -13,12 +13,15 @@ namespace ChamberOrchestra\ImageBundle\Imagine\Filter;
 
 use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
 use ChamberOrchestra\ImageBundle\Binary\FileBinaryInterface;
+use ChamberOrchestra\ImageBundle\Enum\ImageFormat;
 use ChamberOrchestra\ImageBundle\Exception\InvalidArgumentException;
 use ChamberOrchestra\ImageBundle\Exception\RuntimeException;
 use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\PostProcessor\PostProcessorInterface;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\Processor\ProcessorInterface;
 use ChamberOrchestra\ImageBundle\Model\Binary;
+use ChamberOrchestra\ImageBundle\Model\FileBinary;
+use Imagine\Exception\Exception as ImagineException;
 use Imagine\Image\ImageInterface;
 use Imagine\Image\ImagineInterface;
 use Symfony\Component\DependencyInjection\ServiceLocator;
@@ -126,26 +129,33 @@ class FilterManager
     {
         // Bytes, pixels and frames are checked from the headers before any decoding allocates memory.
         $this->sourceLimits->applyBackendLimits($this->imagine);
-        $svg = $this->sourceLimits->assertAcceptable($binary);
-
-        if (null !== $svg) {
-            // the validated and re-serialised document, not the original bytes (no path: no coder prefix or extension games)
-            return $this->imagine->load($svg);
-        }
 
         if ($binary instanceof FileBinaryInterface) {
-            // An absolute, resolved path starts with "/": ImageMagick cannot read it as a coder prefix (msl:, label:, @list, ...)
-            // or a "-" option. The residual window between the check above and this open (a file swapped in between) is that of
-            // any path based reader; sources live in storage the application controls.
+            // Validate and decode the same resolved path: a symlink swapped in between is not followed twice. An absolute path
+            // starts with "/": ImageMagick cannot read it as a coder prefix (msl:, label:, @list, ...) or a "-" option.
+            // shortcut: the file itself may still be replaced between the check and the open (sources live in storage the
+            // application controls); streaming one handle through both needs a stream reader in every header check.
             $path = \realpath($binary->getPath());
             if (false === $path) {
                 throw new UnsupportedSourceFormatException('Source image format is not allowed.');
             }
-
-            return $this->imagine->open($path);
+            $binary = new FileBinary($path, $binary->getMimeType(), $binary->getFormat());
         }
 
-        return $this->imagine->load($binary->getContent());
+        $svg = $this->sourceLimits->assertAcceptable($binary);
+
+        try {
+            if (null !== $svg) {
+                // the validated and re-serialised document, not the original bytes (no path: no coder prefix or extension games)
+                return $this->imagine->load($svg);
+            }
+
+            return $binary instanceof FileBinaryInterface ? $this->imagine->open($binary->getPath()) : $this->imagine->load($binary->getContent());
+        } catch (ImagineException|\ImagickException $e) {
+            // The checks passed but the decoder refused the document (corrupt data, policy, resources): the source is not
+            // processable, which is not a server error.
+            throw new UnsupportedSourceFormatException('Source image format is not allowed.', 0, $e);
+        }
     }
 
     /**
@@ -159,8 +169,15 @@ class FilterManager
         /** @var string $filteredFormat */
         $filteredFormat = $config['format']                  // set by OutputProcessor at runtime
             ?? $output['format']                             // set via YAML filter config
-            ?? $binary->getFormat()
-            ?? throw new RuntimeException(\sprintf('No output format could be determined for binary with mime type "%s".', $binary->getMimeType()));
+            ?? ($binary->getFormat() ?? throw new RuntimeException(\sprintf('No output format could be determined for binary with mime type "%s".', $binary->getMimeType())));
+
+        if (!ImageFormat::isWritten($filteredFormat)) {
+            // a vector source (or HEIC) never yields itself; an explicit request for such a result is refused
+            if (isset($config['format']) || isset($output['format'])) {
+                throw new InvalidArgumentException(\sprintf('Output format "%s" is not supported: processed images are rasters.', $filteredFormat));
+            }
+            $filteredFormat = ImageFormat::outputFor($filteredFormat);
+        }
 
         // Strip keys that are bundle-internal and not Imagine driver options
         $imagineOptions = \array_diff_key($output, \array_flip(['format', 'optimize', 'flatten', 'animated']));

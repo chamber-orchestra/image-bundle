@@ -42,6 +42,21 @@ class FileSystemLoaderIntegrationTest extends TestCase
     }
 
     #[Test]
+    public function aSymlinkInsideTheRootThatLeavesItIsNotLoadable(): void
+    {
+        $outside = \realpath(\sys_get_temp_dir()).'/image_bundle_outside_'.\uniqid().'.jpg';
+        $this->writeSmallJpeg($outside);
+        \symlink($outside, $this->rootDir.'/link.jpg');
+
+        try {
+            $this->expectException(NotLoadableException::class);
+            $this->loader->find('link.jpg');
+        } finally {
+            \unlink($outside);
+        }
+    }
+
+    #[Test]
     public function findReturnsFileBinaryForJpeg(): void
     {
         $this->writeSmallJpeg($this->rootDir.'/photo.jpg');

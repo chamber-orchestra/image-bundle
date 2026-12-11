@@ -257,6 +257,21 @@ class CacheManagerTest extends TestCase
     }
 
     #[Test]
+    public function getPathOfAVectorOrUnsupportedOutputSourceIsARasterPath(): void
+    {
+        $this->signer->method('sign')->willReturn('abc/def12345678901234');
+        $this->filterConfig->method('get')->willReturn(['resolver' => 'default', 'secret' => 'test-secret']);
+
+        $manager = $this->makeManager();
+
+        self::assertSame('abc/def12345678901234/logo@1x.png', $manager->getPath('logo.svg', [], 'thumbnail'));
+        self::assertSame('abc/def12345678901234/logo@1x.png', $manager->getPath('logo.SVG', [], 'thumbnail'));
+        self::assertSame('abc/def12345678901234/photo@1x.png', $manager->getPath('photo.heic', [], 'thumbnail'));
+        self::assertSame('abc/def12345678901234/logo@1x.webp', $manager->getPath('logo.svg', ['output' => ['format' => 'webp']], 'thumbnail'));
+        self::assertSame('abc/def12345678901234/photo@1x.jpg', $manager->getPath('photo.jpg', [], 'thumbnail'));
+    }
+
+    #[Test]
     public function getPathExtractsDensityFromStringValue(): void
     {
         // When config comes from HTTP query params, all values are strings

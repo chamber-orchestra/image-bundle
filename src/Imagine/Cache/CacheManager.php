@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace ChamberOrchestra\ImageBundle\Imagine\Cache;
 
+use ChamberOrchestra\ImageBundle\Enum\ImageFormat;
 use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\Resolver\ResolverInterface;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
@@ -67,7 +68,7 @@ class CacheManager
 
         $hash = $this->signer->sign($path, $this->getFilterSecret($filter), self::normalizeSigningConfig($config), $this->filterConfig->getSigningContext($filter, $resolver));
         $name = \pathinfo($path, \PATHINFO_FILENAME);
-        $format = (string) ($output['format'] ?? \pathinfo($path, \PATHINFO_EXTENSION));
+        $format = (string) ($output['format'] ?? ImageFormat::outputFor(\pathinfo($path, \PATHINFO_EXTENSION)));
         $density = $this->extractDensity($config);
 
         return \sprintf('%s/%s@%dx.%s', $hash, $name, $density, $format);
