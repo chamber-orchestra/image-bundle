@@ -255,6 +255,20 @@ class ChamberOrchestraImageExtensionTest extends TestCase
         self::assertSame('1', $filters['client']['version']);
     }
 
+    #[Test]
+    public function sourceLimitsAreConfigurableAndHaveSafeDefaults(): void
+    {
+        $container = $this->createMinimalContainer();
+        $container->loadFromExtension('chamber_orchestra_image', ['limits' => ['source_frames' => 7, 'imagick' => ['area' => 1000]]]);
+
+        $this->compileContainer($container);
+
+        self::assertSame(52_428_800, $container->getParameter('chamber_orchestra_image.limits.source_bytes'));
+        self::assertSame(100_000_000, $container->getParameter('chamber_orchestra_image.limits.source_pixels'));
+        self::assertSame(7, $container->getParameter('chamber_orchestra_image.limits.source_frames'));
+        self::assertEquals(['memory' => null, 'map' => null, 'area' => 1000, 'disk' => null], $container->getParameter('chamber_orchestra_image.limits.imagick'));
+    }
+
     private function createMinimalContainer(): ContainerBuilder
     {
         $container = new ContainerBuilder();

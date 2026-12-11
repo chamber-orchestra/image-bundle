@@ -100,6 +100,13 @@ final class ChamberOrchestraImageExtension extends ConfigurableExtension
         $concurrency = $config['concurrency'];
         $container->setParameter('chamber_orchestra_image.concurrency', $concurrency);
 
+        /** @var array{source_bytes: int, source_pixels: int, source_frames: int, imagick: array<string, ?int>} $limits */
+        $limits = $config['limits'];
+        $container->setParameter('chamber_orchestra_image.limits.source_bytes', $limits['source_bytes']);
+        $container->setParameter('chamber_orchestra_image.limits.source_pixels', $limits['source_pixels']);
+        $container->setParameter('chamber_orchestra_image.limits.source_frames', $limits['source_frames']);
+        $container->setParameter('chamber_orchestra_image.limits.imagick', $limits['imagick']);
+
         /** @var array{pngquant: string, mozjpeg: string, cwebp: string, cwebp_lib: string, avifenc: string} $binaries */
         $binaries = $config['binaries'];
         $container->setParameter('chamber_orchestra_image.pngquant.binary', $binaries['pngquant']);

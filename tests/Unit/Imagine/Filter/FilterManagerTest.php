@@ -19,6 +19,7 @@ use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterManager;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\PostProcessor\PostProcessorInterface;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\Processor\ProcessorInterface;
+use ChamberOrchestra\ImageBundle\Imagine\Filter\SourceLimits;
 use ChamberOrchestra\ImageBundle\Model\Binary;
 use Imagine\Image\ImageInterface;
 use Imagine\Image\ImagineInterface;
@@ -398,6 +399,7 @@ class FilterManagerTest extends TestCase
             $postProcessorsLocator,
             $this->imagine,
             $this->mimeTypes,
+            new SourceLimits(0, 0, 0), // limits are covered by SourceLimitsIntegrationTest; the binaries here are fake
         );
     }
 }

@@ -34,8 +34,9 @@ class FilterManager
         private readonly ServiceLocator $processorsLocator,
         private readonly ServiceLocator $postProcessorsLocator,
         private readonly ImagineInterface $imagine,
-        private readonly MimeTypesInterface $mimeTypes)
-    {
+        private readonly MimeTypesInterface $mimeTypes,
+        private readonly SourceLimits $sourceLimits = new SourceLimits(),
+    ) {
     }
 
     /**
@@ -122,6 +123,10 @@ class FilterManager
 
     private function open(BinaryInterface $binary): ImageInterface
     {
+        // Bytes, pixels and frames are checked from the headers before any decoding allocates memory.
+        $this->sourceLimits->applyBackendLimits($this->imagine);
+        $this->sourceLimits->assertAcceptable($binary);
+
         if ($binary instanceof FileBinaryInterface) {
             return $this->imagine->open($binary->getPath());
         }

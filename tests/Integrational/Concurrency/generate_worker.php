@@ -3,10 +3,10 @@
 declare(strict_types=1);
 
 /*
- * Worker process of GenerationLockProcessTest: generates one image variant through the real
- * FilterService with a file-based lock store shared with its sibling processes.
+ * This file is part of the ChamberOrchestra package.
  *
- * argv: <web root> <lock dir> <log file> <path> <delay ms> [no-lock]
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
  */
 
 use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;

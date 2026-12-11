@@ -15,6 +15,7 @@ use ChamberOrchestra\ImageBundle\Binary\BinaryMimeTypeGuesser;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\Signer;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterManager;
+use ChamberOrchestra\ImageBundle\Imagine\Filter\SourceLimits;
 use ChamberOrchestra\ImageBundle\Enum\ImagineDriver;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\PostProcessor\AvifPostProcessor;
 use ChamberOrchestra\ImageBundle\Message\ProcessImageMessageHandler;
@@ -79,6 +80,15 @@ return static function (ContainerConfigurator $container): void {
     $services->set(FilterManager::class)
         ->arg('$processorsLocator', tagged_locator('chamber_orchestra_image.filter.processor'))
         ->arg('$postProcessorsLocator', tagged_locator('chamber_orchestra_image.filter.post_processor'))
+    ;
+
+    $services->set(SourceLimits::class)
+        ->args([
+            '%chamber_orchestra_image.limits.source_bytes%',
+            '%chamber_orchestra_image.limits.source_pixels%',
+            '%chamber_orchestra_image.limits.source_frames%',
+            '%chamber_orchestra_image.limits.imagick%',
+        ])
     ;
 
     $services->set(FilterConfiguration::class)
