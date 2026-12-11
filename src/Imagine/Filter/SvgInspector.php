@@ -115,7 +115,7 @@ final class SvgInspector
         foreach (\iterator_to_array((new \DOMXPath($dom))->query('//comment()|//processing-instruction()|//text()') ?: []) as $node) {
             if ($node instanceof \DOMCdataSection) {
                 $node->parentNode?->replaceChild($dom->createTextNode($node->data), $node);
-            } elseif (!$node instanceof \DOMText) {
+            } elseif ($node instanceof \DOMComment || $node instanceof \DOMProcessingInstruction) {
                 $node->parentNode?->removeChild($node);
             }
         }

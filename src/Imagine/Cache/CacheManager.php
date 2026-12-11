@@ -11,8 +11,8 @@ declare(strict_types=1);
 
 namespace ChamberOrchestra\ImageBundle\Imagine\Cache;
 
-use ChamberOrchestra\ImageBundle\Enum\ImageFormat;
 use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
+use ChamberOrchestra\ImageBundle\Enum\ImageFormat;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\Resolver\ResolverInterface;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
