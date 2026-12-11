@@ -71,8 +71,8 @@ Built for PHP 8.5 and Symfony 8. A modern, type-safe alternative to LiipImagineB
 | Dependency | Version |
 |---|---|
 | PHP | `^8.5` |
-| Symfony | `8.1.*` |
-| chamber-orchestra/file-bundle | `~8.1.5` |
+| Symfony | `8.2.*` |
+| chamber-orchestra/file-bundle | `^8.2.1` |
 | imagine/imagine | `^1.5` |
 | psr/cache | `^3.0` |
 | ext-exif | `*` |
@@ -148,6 +148,7 @@ chamber_orchestra_image:
     # Source image limits, checked from the file headers BEFORE the image is decoded (0 = no limit).
     # A source over a limit fails with SourceLimitExceededException (HTTP 422 in the bundle controllers);
     # a source whose dimensions cannot be read from its header is rejected too.
+    # Multipage TIFFs are counted page by page; BigTIFF and TIFFs with SubIFDs cannot be bounded and are rejected explicitly.
     limits:
         source_bytes: 52428800        # default — 50 MiB
         source_pixels: 100000000      # default — width x height x frames (GIF, animated WebP, APNG are counted)
@@ -896,7 +897,7 @@ resolvers:
 
 Without them, a hung S3 endpoint blocks the resolver for as long as the connection stays open. Two optional blocks set
 the HTTP timeouts and the retry policy of the resolver's `S3Client`, with the same keys and rules as the `http` and
-`retries` blocks of a `chamber-orchestra/file-bundle` (>= 8.1.5) S3 storage:
+`retries` blocks of a `chamber-orchestra/file-bundle` (>= 8.2.1) S3 storage:
 
 ```yaml
 resolvers:
@@ -1741,7 +1742,7 @@ val url = urls[density.coerceIn(1, 3)]!!
 
 ## Cache invalidation
 
-When using `chamber-orchestra/file-bundle`, cached variants are automatically removed when a source file leaves its storage (removed or archived) via `FileRemoveSubscriber`, which listens to the file-bundle's `FileInvalidationEvent`. The event is carried by the durable outbox row, needs no ORM entity and is repeated until every variant is purged, so a retry from another process or from `chamber:file:outbox:process` purges as well and a failing purge keeps the cleanup task pending. Requires a file-bundle release that ships `FileInvalidationEvent`; with an older one the subscriber falls back to `PostRemoveEvent` (live entity only).
+When using `chamber-orchestra/file-bundle`, cached variants are automatically removed when a source file leaves its storage (removed or archived) via `FileRemoveSubscriber`, which listens to the file-bundle's `FileInvalidationEvent`. The event is carried by the durable outbox row, needs no ORM entity and is repeated until every variant is purged, so a retry from another process or from `chamber:file:outbox:process` purges as well and a failing purge keeps the cleanup task pending. Requires file-bundle `^8.2.1`, the first release that ships `FileInvalidationEvent` and `VersionAwareStorageInterface` (8.2.0 lacks them); file-bundle must be released first, then image-bundle.
 
 To remove all cached variants for a path manually:
 

@@ -68,7 +68,7 @@
   "require": {
     "php": "^8.5",
     "ext-exif": "*",
-    "chamber-orchestra/file-bundle": "8.2.*",
+    "chamber-orchestra/file-bundle": "^8.2.1",
     "imagine/imagine": "^1.5",
     "psr/cache": "^3.0",
     "symfony/config": "8.2.*",
@@ -96,7 +96,7 @@
     "symfony/serializer": "8.2.*",
     "symfony/translation": "8.2.*",
     "symfony/twig-bundle": "8.2.*",
-    "twig/twig": "^3.29 || ^4.0",
+    "twig/twig": "^3.29",
     "vincentlanglet/twig-cs-fixer": "^4.1"
   },
   "suggest": {
