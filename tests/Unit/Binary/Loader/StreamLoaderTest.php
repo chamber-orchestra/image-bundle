@@ -164,4 +164,115 @@ class StreamLoaderTest extends TestCase
 
         $loader->find('php://filter/convert.base64-encode/resource=/etc/passwd');
     }
+
+    #[Test]
+    public function findDoesNotReplaceTheGlobalErrorHandlerWhileLoading(): void
+    {
+        ProbeStreamWrapper::register();
+        $mine = static fn (): bool => false;
+        \set_error_handler($mine);
+
+        try {
+            (new StreamLoader('probe://', null, ['probe']))->find('image');
+            $seen = ProbeStreamWrapper::$handlerDuringOpen;
+        } finally {
+            \restore_error_handler();
+            ProbeStreamWrapper::unregister();
+        }
+
+        self::assertSame($mine, $seen, 'the loader must not install its own error handler');
+    }
+
+    #[Test]
+    public function unrelatedDiagnosticsDuringALoadDoNotFailIt(): void
+    {
+        ProbeStreamWrapper::register();
+        ProbeStreamWrapper::$emit = \E_USER_DEPRECATED;
+        $handled = [];
+        \set_error_handler(static function (int $severity, string $message) use (&$handled): bool {
+            $handled[] = $message;
+
+            return true;
+        });
+
+        try {
+            $content = (new StreamLoader('probe://', null, ['probe']))->find('image');
+        } finally {
+            \restore_error_handler();
+            ProbeStreamWrapper::unregister();
+            ProbeStreamWrapper::$emit = null;
+        }
+
+        self::assertSame('probe-content', $content);
+        self::assertSame(['probe deprecation'], $handled, 'the application error handler still sees the diagnostic');
+    }
+
+    #[Test]
+    public function failedOpenReportsTheStreamReasonAndLeavesNoErrorBehind(): void
+    {
+        $loader = new StreamLoader('file://');
+
+        try {
+            $loader->find('/nonexistent/dir/missing');
+            self::fail('NotLoadableException expected');
+        } catch (NotLoadableException $e) {
+            self::assertStringContainsString('/nonexistent/dir/missing', $e->getMessage());
+            self::assertMatchesRegularExpression('/No such file|failed to open/i', $e->getMessage());
+        }
+    }
+}
+
+/**
+ * @internal
+ */
+final class ProbeStreamWrapper
+{
+    public static ?int $emit = null;
+    public static mixed $handlerDuringOpen = null;
+    /** @var resource|null */
+    public $context;
+    private int $position = 0;
+
+    public static function register(): void
+    {
+        \stream_wrapper_register('probe', self::class);
+    }
+
+    public static function unregister(): void
+    {
+        \stream_wrapper_unregister('probe');
+    }
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        self::$handlerDuringOpen = \set_error_handler(static fn (): bool => false);
+        \restore_error_handler();
+
+        if (null !== self::$emit) {
+            \trigger_error('probe deprecation', self::$emit);
+        }
+
+        return true;
+    }
+
+    public function stream_read(int $count): string|false
+    {
+        $data = \substr('probe-content', $this->position, $count);
+        $this->position += \strlen($data);
+
+        return $data;
+    }
+
+    public function stream_eof(): bool
+    {
+        return $this->position >= \strlen('probe-content');
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    public function stream_stat(): array
+    {
+        return [];
+    }
 }

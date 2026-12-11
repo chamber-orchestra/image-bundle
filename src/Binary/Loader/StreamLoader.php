@@ -52,20 +52,18 @@ class StreamLoader extends AbstractLoader implements LoaderInterface
 
         $this->validateScheme($name);
 
-        \set_error_handler(static function (int $severity, string $message) use ($name): never {
-            throw new NotLoadableException(\sprintf('Source image "%s" could not be loaded: %s', $name, $message));
-        });
-
-        try {
-            $content = $this->context
-                ? \file_get_contents($name, false, $this->context)
-                : \file_get_contents($name);
-        } finally {
-            \restore_error_handler();
-        }
+        // No temporary global error handler: unrelated diagnostics raised while the stream is open must
+        // not fail the load, and the application's own handler stays installed. The reason of a failure
+        // is read from the last error instead.
+        \error_clear_last();
+        $content = $this->context
+            ? @\file_get_contents($name, false, $this->context)
+            : @\file_get_contents($name);
 
         if (false === $content) {
-            throw new NotLoadableException(\sprintf('Source image "%s" could not be loaded.', $name));
+            $reason = \error_get_last()['message'] ?? null;
+
+            throw new NotLoadableException(\sprintf('Source image "%s" could not be loaded%s', $name, null !== $reason ? ': '.$reason : '.'));
         }
 
         return $content;
