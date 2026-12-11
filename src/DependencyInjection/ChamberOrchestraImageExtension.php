@@ -105,12 +105,13 @@ final class ChamberOrchestraImageExtension extends ConfigurableExtension
         $sourceFormats = $config['source_formats'];
         $container->setParameter('chamber_orchestra_image.source_formats', $sourceFormats);
 
-        /** @var array{source_bytes: int, svg_source_bytes: int, svg_elements: int, svg_max_number: int, source_pixels: int, source_frames: int, imagick: array<string, ?int>} $limits */
+        /** @var array{source_bytes: int, svg_source_bytes: int, svg_elements: int, svg_max_number: int, time: int, source_pixels: int, source_frames: int, imagick: array<string, ?int>} $limits */
         $limits = $config['limits'];
         $container->setParameter('chamber_orchestra_image.limits.source_bytes', $limits['source_bytes']);
         $container->setParameter('chamber_orchestra_image.limits.svg_source_bytes', $limits['svg_source_bytes']);
         $container->setParameter('chamber_orchestra_image.limits.svg_elements', $limits['svg_elements']);
         $container->setParameter('chamber_orchestra_image.limits.svg_max_number', $limits['svg_max_number']);
+        $container->setParameter('chamber_orchestra_image.limits.time', $limits['time']);
         $container->setParameter('chamber_orchestra_image.limits.source_pixels', $limits['source_pixels']);
         $container->setParameter('chamber_orchestra_image.limits.source_frames', $limits['source_frames']);
         $container->setParameter('chamber_orchestra_image.limits.imagick', $limits['imagick']);

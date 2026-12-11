@@ -143,6 +143,7 @@ final readonly class Configuration implements ConfigurationInterface
                         ->integerNode('svg_source_bytes')->info('Byte limit of an SVG source, which is parsed in memory; 0 = use source_bytes (50 MiB when that is 0 too)')->defaultValue(1_048_576)->min(0)->end()
                         ->integerNode('svg_elements')->info('Most elements an SVG source may have: every element costs rendering time')->defaultValue(10_000)->min(1)->end()
                         ->integerNode('svg_max_number')->info('Largest stroke-width, font-size, r, rx, ry and transform factor (pixels) an SVG source may use; the product of the largest scale and the largest stroke-width or font-size is bounded too. Larger values make ImageMagick allocate memory out of proportion to the output.')->defaultValue(10_000)->min(1)->end()
+                        ->integerNode('time')->info('Seconds ImageMagick may spend decoding or rasterising one source, whatever its format; the source is then refused (422). 0 = no limit (discouraged).')->defaultValue(30)->min(0)->end()
                         ->integerNode('source_pixels')->info('width x height x frames')->defaultValue(100_000_000)->min(0)->end()
                         ->integerNode('source_frames')->defaultValue(100)->min(0)->end()
                         ->arrayNode('imagick')

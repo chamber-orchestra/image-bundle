@@ -203,6 +203,51 @@ class SourceLimitsIntegrationTest extends TestCase
         }
     }
 
+    #[Test]
+    public function timeLimitIsAppliedAndZeroLeavesItAlone(): void
+    {
+        $previous = \Imagick::getResourceLimit(\Imagick::RESOURCETYPE_TIME);
+        try {
+            (new SourceLimits(timeLimit: 7))->applyBackendLimits(new \Imagine\Imagick\Imagine());
+            self::assertEquals(7, \Imagick::getResourceLimit(\Imagick::RESOURCETYPE_TIME));
+
+            (new SourceLimits(timeLimit: 0))->applyBackendLimits(new \Imagine\Imagick\Imagine());
+            self::assertEquals(7, \Imagick::getResourceLimit(\Imagick::RESOURCETYPE_TIME), '0 must not touch the limit');
+        } finally {
+            \Imagick::setResourceLimit(\Imagick::RESOURCETYPE_TIME, $previous);
+        }
+    }
+
+    #[Test]
+    public function aSlowSvgIsAbortedAsARefusalAndLaterJobsStillWork(): void
+    {
+        // 5 circles with r=10000 and stroke-width=9999 pass every size/element/number limit but take ~80 s to rasterise
+        $circle = '<circle cx="100" cy="100" r="10000" fill="red" stroke="black" stroke-width="9999"/>';
+        $slow = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">'.\str_repeat($circle, 5).'</svg>';
+        $small = '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="red"/></svg>';
+
+        $previous = \Imagick::getResourceLimit(\Imagick::RESOURCETYPE_TIME);
+        try {
+            $manager = $this->manager(new \Imagine\Imagick\Imagine(), new SourceLimits(formats: ['png', 'svg'], timeLimit: 2));
+
+            self::assertSame('png', $manager->applyFilter(new Binary($small, 'image/svg+xml', 'svg'), 'f')->getFormat());
+
+            $start = \microtime(true);
+            try {
+                $manager->applyFilter(new Binary($slow, 'image/svg+xml', 'svg'), 'f');
+                self::fail('The slow SVG must be refused.');
+            } catch (UnsupportedSourceFormatException) { // ImageControllerTrait answers this as a 422
+            }
+            self::assertLessThan(10.0, \microtime(true) - $start);
+
+            // the limit is per decode, not per process: the worker keeps serving
+            self::assertSame('png', $manager->applyFilter(new Binary($small, 'image/svg+xml', 'svg'), 'f')->getFormat());
+            self::assertSame('png', $manager->applyFilter(new Binary($small, 'image/svg+xml', 'svg'), 'f')->getFormat());
+        } finally {
+            \Imagick::setResourceLimit(\Imagick::RESOURCETYPE_TIME, $previous);
+        }
+    }
+
     private static function tiff(int $pages): string
     {
         $out = 'II'.\pack('v', 42).\pack('V', 8);

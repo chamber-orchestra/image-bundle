@@ -33,6 +33,7 @@ readonly class SourceLimits
      * @param int                                                        $maxSvgBytes    byte limit of an SVG source (it is parsed in memory); 0 = use $maxBytes, or 50 MiB when that is 0 too
      * @param int                                                        $maxSvgElements most elements an SVG may have: every element costs rendering time
      * @param int                                                        $maxSvgNumber   largest stroke-width, font-size, r, rx, ry and transform factor of an SVG, in pixels
+     * @param int                                                        $timeLimit      seconds ImageMagick may spend on decoding/rasterising one source; 0 = no limit (discouraged)
      */
     public function __construct(
         private int $maxBytes = self::DEFAULT_BYTES,
@@ -43,6 +44,7 @@ readonly class SourceLimits
         private int $maxSvgBytes = 1_048_576,
         private int $maxSvgElements = 10_000,
         private int $maxSvgNumber = 10_000,
+        private int $timeLimit = 30,
     ) {
     }
 
@@ -244,6 +246,11 @@ readonly class SourceLimits
             if (isset($this->imagick[$name]) && $this->imagick[$name] > 0) {
                 \Imagick::setResourceLimit($type, $this->imagick[$name]);
             }
+        }
+
+        // elapsed seconds of one decode/rasterisation (measured per read, not per process); an abort is a load error
+        if ($this->timeLimit > 0) {
+            \Imagick::setResourceLimit(\Imagick::RESOURCETYPE_TIME, $this->timeLimit);
         }
     }
 

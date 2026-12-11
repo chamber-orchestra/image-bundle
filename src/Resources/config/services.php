@@ -92,6 +92,7 @@ return static function (ContainerConfigurator $container): void {
             '%chamber_orchestra_image.limits.svg_source_bytes%',
             '%chamber_orchestra_image.limits.svg_elements%',
             '%chamber_orchestra_image.limits.svg_max_number%',
+            '%chamber_orchestra_image.limits.time%',
         ])
     ;
 
