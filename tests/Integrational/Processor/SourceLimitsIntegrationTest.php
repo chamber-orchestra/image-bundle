@@ -206,6 +206,78 @@ class SourceLimitsIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * @param list<array{0: int, 1: int}> $pages
+     */
+    private static function tiff(array $pages, bool $big = false, bool $loop = false): string
+    {
+        $e = $big ? 'N' : 'V';
+        $s = $big ? 'n' : 'v';
+        $out = ($big ? 'MM' : 'II').\pack($s, 42).\pack($e, 8);
+        foreach ($pages as $i => [$w, $h]) {
+            $next = $i + 1 < \count($pages) ? \strlen($out) + 2 + 24 + 4 : ($loop ? 8 : 0);
+            $out .= \pack($s, 2)
+                .\pack($s, 256).\pack($s, 4).\pack($e, 1).\pack($e, $w)
+                .\pack($s, 257).\pack($s, 4).\pack($e, 1).\pack($e, $h)
+                .\pack($e, $next);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return iterable<string, array{string, SourceLimits, ?string}>
+     */
+    public static function tiffCases(): iterable
+    {
+        foreach ([false, true] as $big) {
+            $n = $big ? 'BE ' : 'LE ';
+            yield $n.'two pages, maxFrames=1' => [self::tiff([[1, 1], [1, 1]], $big), new SourceLimits(maxFrames: 1, maxPixels: 0), 'frames'];
+            yield $n.'sum of pixels' => [self::tiff([[10, 10], [10, 10]], $big), new SourceLimits(maxPixels: 199), 'pixels'];
+            yield $n.'small first, large second' => [self::tiff([[1, 1], [1000, 1000]], $big), new SourceLimits(maxPixels: 500_000), 'pixels'];
+            yield $n.'single page' => [self::tiff([[10, 10]], $big), new SourceLimits(maxFrames: 1, maxPixels: 100), null];
+            yield $n.'exact sum boundary' => [self::tiff([[10, 10], [5, 4]], $big), new SourceLimits(maxPixels: 120), null];
+            yield $n.'frames only' => [self::tiff([[1, 1], [1, 1], [1, 1]], $big), new SourceLimits(maxFrames: 2, maxPixels: 0), 'frames'];
+        }
+        $ok = self::tiff([[1, 1], [1, 1]]);
+        yield 'cyclic IFD' => [self::tiff([[1, 1], [1, 1]], false, true), new SourceLimits(maxFrames: 0, maxPixels: 1_000_000), 'corrupt'];
+        yield 'truncated IFD' => [\substr($ok, 0, 30), new SourceLimits(), 'corrupt'];
+        yield 'offset past end' => [\substr($ok, 0, 4).\pack('V', 100_000), new SourceLimits(), 'corrupt'];
+        yield 'offset into header' => [\substr($ok, 0, 4).\pack('V', 2), new SourceLimits(), 'corrupt'];
+        yield 'missing dimension tags' => ["II*\0".\pack('V', 8).\pack('v', 0).\pack('V', 0), new SourceLimits(), 'corrupt'];
+        yield 'huge dimensions overflow' => [self::tiff([[0xFFFFFFFF, 0xFFFFFFFF], [0xFFFFFFFF, 0xFFFFFFFF]]), new SourceLimits(), 'pixels'];
+        yield 'BigTIFF rejected' => ["II+\0".\pack('v', 8).\pack('v', 0).\pack('P', 16).\str_repeat("\0", 32), new SourceLimits(), 'bigtiff'];
+        yield 'SubIFD rejected' => ["II*\0".\pack('V', 8).\pack('v', 3)
+            .\pack('vvVV', 256, 4, 1, 1).\pack('vvVV', 257, 4, 1, 1).\pack('vvVV', 330, 4, 1, 200).\pack('V', 0), new SourceLimits(), 'subifd'];
+    }
+
+    #[Test]
+    #[DataProvider('tiffCases')]
+    public function tiffPagesAreCountedFromHeadersOnly(string $tiff, SourceLimits $limits, ?string $reason): void
+    {
+        $file = $this->dir.'/t.tif';
+        \file_put_contents($file, $tiff);
+        foreach ([new FileBinary($file, 'image/tiff', 'tiff'), new Binary($tiff, 'image/tiff', 'tiff')] as $binary) {
+            try {
+                $limits->assertAcceptable($binary);
+                self::assertNull($reason, 'The source must be rejected.');
+            } catch (SourceLimitExceededException $e) {
+                self::assertNotNull($reason, $e->getMessage());
+            }
+        }
+    }
+
+    #[Test]
+    public function multipageTiffIsRejectedBeforeTheDecoderIsCalled(): void
+    {
+        $imagine = $this->createMock(ImagineInterface::class);
+        $imagine->expects(self::never())->method(self::anything());
+
+        $this->expectException(SourceLimitExceededException::class);
+        $this->manager($imagine, new SourceLimits(maxFrames: 1))
+            ->applyFilter(new Binary(self::tiff([[1, 1], [1, 1]]), 'image/tiff', 'tiff'), 'f');
+    }
+
     private function manager(ImagineInterface $imagine, ?SourceLimits $limits = null): FilterManager
     {
         $config = new FilterConfiguration(['f' => [

@@ -55,15 +55,16 @@ readonly class SourceLimits
             throw new SourceLimitExceededException('Source image dimensions could not be determined from its header.');
         }
 
-        $frames = $this->countFrames($file, $content, $info[2], $this->maxFrames > 0 ? $this->maxFrames : \PHP_INT_MAX);
+        $pagePixels = null;
+        $frames = $this->countFrames($file, $content, $info[2], $this->maxFrames > 0 ? $this->maxFrames : \PHP_INT_MAX, $pagePixels);
 
         if ($this->maxFrames > 0 && $frames > $this->maxFrames) {
             throw new SourceLimitExceededException(\sprintf('Source image has more than %d frames (limit %d).', $this->maxFrames, $this->maxFrames));
         }
 
-        $pixels = $info[0] * $info[1] * \max(1, $frames);
+        $pixels = $pagePixels ?? $info[0] * $info[1] * \max(1, $frames);
         if ($this->maxPixels > 0 && $pixels > $this->maxPixels) {
-            throw new SourceLimitExceededException(\sprintf('Source image has %dx%d pixels x %d frame(s), the limit is %d pixels.', $info[0], $info[1], $frames, $this->maxPixels));
+            throw new SourceLimitExceededException(null !== $pagePixels ? \sprintf('Source image has %d page(s) of %s pixels in total, the limit is %d pixels.', $frames, \number_format($pixels, 0, '.', ''), $this->maxPixels) : \sprintf('Source image has %dx%d pixels x %d frame(s), the limit is %d pixels.', $info[0], $info[1], $frames, $this->maxPixels));
         }
     }
 
@@ -91,10 +92,11 @@ readonly class SourceLimits
     }
 
     /**
-     * Frame count from the container structure without decoding (GIF, WebP, APNG); 1 for other formats.
+     * Frame count from the container structure without decoding (GIF, WebP, APNG, TIFF); 1 for other formats.
+     * For TIFF also sets $pagePixels to the sum of width x height over the actual pages.
      * Stops as soon as the count exceeds $stopAfter.
      */
-    private function countFrames(?string $file, ?string $content, int $type, int $stopAfter): int
+    private function countFrames(?string $file, ?string $content, int $type, int $stopAfter, ?float &$pagePixels): int
     {
         $handle = null;
         if (null !== $file) {
@@ -113,13 +115,20 @@ readonly class SourceLimits
             $size = \strlen((string) $content);
         }
 
+        $tiffPixels = 0.0;
         try {
-            return match ($type) {
+            $frames = match ($type) {
                 \IMAGETYPE_GIF => $this->countGifFrames($read, $size, $stopAfter),
                 \IMAGETYPE_WEBP => $this->countWebpFrames($read, $size, $stopAfter),
                 \IMAGETYPE_PNG => $this->countApngFrames($read, $size),
+                \IMAGETYPE_TIFF_II, \IMAGETYPE_TIFF_MM => $this->scanTiff($read, $size, $stopAfter, $tiffPixels),
                 default => 1,
             };
+            if (\IMAGETYPE_TIFF_II === $type || \IMAGETYPE_TIFF_MM === $type) {
+                $pagePixels = $tiffPixels;
+            }
+
+            return $frames;
         } finally {
             if (null !== $handle) {
                 \fclose($handle);
@@ -235,5 +244,80 @@ readonly class SourceLimits
         }
 
         return 1;
+    }
+
+    /**
+     * Walks the classic TIFF IFD chain reading only the directory entries (no pixel data): page count and the sum
+     * of the real page sizes. Fails closed on anything it cannot bound: BigTIFF, SubIFDs, cycles, truncation.
+     *
+     * @param \Closure(int, int): string $read
+     */
+    private function scanTiff(\Closure $read, int $size, int $stopAfter, float &$pagePixels): int
+    {
+        $head = $read(0, 8);
+        $order = \substr($head, 0, 2);
+        if (8 > \strlen($head) || !\in_array($order, ['II', 'MM'], true)) {
+            throw new SourceLimitExceededException('Source TIFF header is invalid.');
+        }
+        $le = 'II' === $order;
+        $short = $le ? 'v' : 'n';
+        $long = $le ? 'V' : 'N';
+        /** @var array{m: int, o: int} $magic */
+        $magic = \unpack($short.'m/'.$long.'o', $head, 2);
+        if (43 === $magic['m']) {
+            throw new SourceLimitExceededException('BigTIFF sources are not supported.');
+        }
+        if (42 !== $magic['m']) {
+            throw new SourceLimitExceededException('Source TIFF header is invalid.');
+        }
+
+        $offset = $magic['o'];
+        $seen = [];
+        $frames = 0;
+        $pixels = 0.0; // float: width x height cannot overflow
+        while (0 !== $offset) {
+            if ($offset < 8 || isset($seen[$offset]) || $offset + 2 > $size) {
+                throw new SourceLimitExceededException('Source TIFF directory chain is corrupt.');
+            }
+            $seen[$offset] = true;
+            /** @var array{n: int} $count */
+            $count = \unpack($short.'n', $read($offset, 2).'  ');
+            $length = $count['n'] * 12 + 4;
+            $dir = $read($offset + 2, $length);
+            if (\strlen($dir) !== $length || $count['n'] < 1) {
+                throw new SourceLimitExceededException('Source TIFF directory is truncated.');
+            }
+
+            $width = $height = null;
+            for ($i = 0; $i < $count['n']; ++$i) {
+                /** @var array{t: int, y: int, c: int, v: int} $entry */
+                $entry = \unpack($short.'t/'.$short.'y/'.$long.'c', $dir, $i * 12);
+                if (330 === $entry['t']) {
+                    throw new SourceLimitExceededException('TIFF sources with SubIFDs are not supported.');
+                }
+                if ((256 === $entry['t'] || 257 === $entry['t']) && 1 === $entry['c'] && (3 === $entry['y'] || 4 === $entry['y'])) {
+                    /** @var array{v: int} $value */
+                    $value = \unpack(3 === $entry['y'] ? $short.'v' : $long.'v', $dir, $i * 12 + 8);
+                    256 === $entry['t'] ? $width = $value['v'] : $height = $value['v'];
+                }
+            }
+            if (null === $width || null === $height || $width < 1 || $height < 1) {
+                throw new SourceLimitExceededException('Source TIFF page dimensions could not be determined from its header.');
+            }
+
+            ++$frames;
+            $pixels += (float) $width * $height;
+            if ($frames > $stopAfter || ($this->maxPixels > 0 && $pixels > $this->maxPixels)) {
+                break;
+            }
+
+            /** @var array{o: int} $next */
+            $next = \unpack($long.'o', $dir, $count['n'] * 12);
+            $offset = $next['o'];
+        }
+
+        $pagePixels = $pixels;
+
+        return $frames;
     }
 }
