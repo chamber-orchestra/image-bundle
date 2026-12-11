@@ -88,6 +88,7 @@ return static function (ContainerConfigurator $container): void {
             '%chamber_orchestra_image.limits.source_pixels%',
             '%chamber_orchestra_image.limits.source_frames%',
             '%chamber_orchestra_image.limits.imagick%',
+            '%chamber_orchestra_image.source_formats%',
         ])
     ;
 

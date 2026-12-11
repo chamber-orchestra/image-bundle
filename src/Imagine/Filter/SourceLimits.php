@@ -14,32 +14,38 @@ namespace ChamberOrchestra\ImageBundle\Imagine\Filter;
 use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
 use ChamberOrchestra\ImageBundle\Binary\FileBinaryInterface;
 use ChamberOrchestra\ImageBundle\Exception\SourceLimitExceededException;
+use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 use Imagine\Image\ImagineInterface;
 
 /**
- * Rejects oversized sources before the image backend decodes them: byte size, declared pixels
+ * Rejects sources of a non-allowed format (by signature) and oversized sources before the image backend decodes them: byte size, declared pixels
  * (width x height x frames) and frame count are read from the container headers only. 0 disables a limit.
  */
 readonly class SourceLimits
 {
     /**
      * @param array{memory?: ?int, map?: ?int, area?: ?int, disk?: ?int} $imagick ImageMagick resource limits (bytes / pixels), null = leave the policy value
+     * @param list<string>                                               $formats allowed source formats: png, webp, jpeg, gif
      */
     public function __construct(
         private int $maxBytes = 52_428_800,
         private int $maxPixels = 100_000_000,
         private int $maxFrames = 100,
         private array $imagick = [],
+        private array $formats = ['png', 'webp', 'jpeg'],
     ) {
     }
 
     /**
+     * @throws UnsupportedSourceFormatException
      * @throws SourceLimitExceededException
      */
     public function assertAcceptable(BinaryInterface $binary): void
     {
         $file = $binary instanceof FileBinaryInterface ? $binary->getPath() : null;
         $content = null === $file ? $binary->getContent() : null;
+
+        $type = $this->assertAllowedFormat($file, $content);
 
         $bytes = null !== $file ? (int) @\filesize($file) : \strlen((string) $content);
         if ($this->maxBytes > 0 && $bytes > $this->maxBytes) {
@@ -55,17 +61,52 @@ readonly class SourceLimits
             throw new SourceLimitExceededException('Source image dimensions could not be determined from its header.');
         }
 
-        $pagePixels = null;
-        $frames = $this->countFrames($file, $content, $info[2], $this->maxFrames > 0 ? $this->maxFrames : \PHP_INT_MAX, $pagePixels);
+        if ($info[2] !== $type) {
+            throw new SourceLimitExceededException('Source image header does not match its signature.');
+        }
+
+        $frames = $this->countFrames($file, $content, $type, $this->maxFrames > 0 ? $this->maxFrames : \PHP_INT_MAX);
 
         if ($this->maxFrames > 0 && $frames > $this->maxFrames) {
             throw new SourceLimitExceededException(\sprintf('Source image has more than %d frames (limit %d).', $this->maxFrames, $this->maxFrames));
         }
 
-        $pixels = $pagePixels ?? $info[0] * $info[1] * \max(1, $frames);
+        $pixels = $info[0] * $info[1] * \max(1, $frames);
         if ($this->maxPixels > 0 && $pixels > $this->maxPixels) {
-            throw new SourceLimitExceededException(null !== $pagePixels ? \sprintf('Source image has %d page(s) of %s pixels in total, the limit is %d pixels.', $frames, \number_format($pixels, 0, '.', ''), $this->maxPixels) : \sprintf('Source image has %dx%d pixels x %d frame(s), the limit is %d pixels.', $info[0], $info[1], $frames, $this->maxPixels));
+            throw new SourceLimitExceededException(\sprintf('Source image has %dx%d pixels x %d frame(s), the limit is %d pixels.', $info[0], $info[1], $frames, $this->maxPixels));
         }
+    }
+
+    /**
+     * The format comes from the file signature only (never the extension or a client MIME type); returns its IMAGETYPE_*.
+     *
+     * @throws UnsupportedSourceFormatException
+     */
+    private function assertAllowedFormat(?string $file, ?string $content): int
+    {
+        if (null !== $file) {
+            $handle = @\fopen($file, 'rb');
+            $head = false === $handle ? '' : (string) \fread($handle, 12);
+            if (false !== $handle) {
+                \fclose($handle);
+            }
+        } else {
+            $head = \substr((string) $content, 0, 12);
+        }
+
+        [$format, $type] = match (true) {
+            \str_starts_with($head, "\x89PNG\r\n\x1a\n") => ['png', \IMAGETYPE_PNG],
+            \str_starts_with($head, "\xFF\xD8\xFF") => ['jpeg', \IMAGETYPE_JPEG],
+            12 === \strlen($head) && 'RIFF' === \substr($head, 0, 4) && 'WEBP' === \substr($head, 8, 4) => ['webp', \IMAGETYPE_WEBP],
+            \str_starts_with($head, 'GIF87a'), \str_starts_with($head, 'GIF89a') => ['gif', \IMAGETYPE_GIF],
+            default => [null, 0],
+        };
+
+        if (null === $format || !\in_array($format, $this->formats, true)) {
+            throw new UnsupportedSourceFormatException('Source image format is not allowed.');
+        }
+
+        return $type;
     }
 
     /**
@@ -92,11 +133,10 @@ readonly class SourceLimits
     }
 
     /**
-     * Frame count from the container structure without decoding (GIF, WebP, APNG, TIFF); 1 for other formats.
-     * For TIFF also sets $pagePixels to the sum of width x height over the actual pages.
+     * Frame count from the container structure without decoding (GIF, WebP, APNG); 1 for other formats.
      * Stops as soon as the count exceeds $stopAfter.
      */
-    private function countFrames(?string $file, ?string $content, int $type, int $stopAfter, ?float &$pagePixels): int
+    private function countFrames(?string $file, ?string $content, int $type, int $stopAfter): int
     {
         $handle = null;
         if (null !== $file) {
@@ -115,20 +155,13 @@ readonly class SourceLimits
             $size = \strlen((string) $content);
         }
 
-        $tiffPixels = 0.0;
         try {
-            $frames = match ($type) {
+            return match ($type) {
                 \IMAGETYPE_GIF => $this->countGifFrames($read, $size, $stopAfter),
                 \IMAGETYPE_WEBP => $this->countWebpFrames($read, $size, $stopAfter),
                 \IMAGETYPE_PNG => $this->countApngFrames($read, $size),
-                \IMAGETYPE_TIFF_II, \IMAGETYPE_TIFF_MM => $this->scanTiff($read, $size, $stopAfter, $tiffPixels),
                 default => 1,
             };
-            if (\IMAGETYPE_TIFF_II === $type || \IMAGETYPE_TIFF_MM === $type) {
-                $pagePixels = $tiffPixels;
-            }
-
-            return $frames;
         } finally {
             if (null !== $handle) {
                 \fclose($handle);
@@ -244,80 +277,5 @@ readonly class SourceLimits
         }
 
         return 1;
-    }
-
-    /**
-     * Walks the classic TIFF IFD chain reading only the directory entries (no pixel data): page count and the sum
-     * of the real page sizes. Fails closed on anything it cannot bound: BigTIFF, SubIFDs, cycles, truncation.
-     *
-     * @param \Closure(int, int): string $read
-     */
-    private function scanTiff(\Closure $read, int $size, int $stopAfter, float &$pagePixels): int
-    {
-        $head = $read(0, 8);
-        $order = \substr($head, 0, 2);
-        if (8 > \strlen($head) || !\in_array($order, ['II', 'MM'], true)) {
-            throw new SourceLimitExceededException('Source TIFF header is invalid.');
-        }
-        $le = 'II' === $order;
-        $short = $le ? 'v' : 'n';
-        $long = $le ? 'V' : 'N';
-        /** @var array{m: int, o: int} $magic */
-        $magic = \unpack($short.'m/'.$long.'o', $head, 2);
-        if (43 === $magic['m']) {
-            throw new SourceLimitExceededException('BigTIFF sources are not supported.');
-        }
-        if (42 !== $magic['m']) {
-            throw new SourceLimitExceededException('Source TIFF header is invalid.');
-        }
-
-        $offset = $magic['o'];
-        $seen = [];
-        $frames = 0;
-        $pixels = 0.0; // float: width x height cannot overflow
-        while (0 !== $offset) {
-            if ($offset < 8 || isset($seen[$offset]) || $offset + 2 > $size) {
-                throw new SourceLimitExceededException('Source TIFF directory chain is corrupt.');
-            }
-            $seen[$offset] = true;
-            /** @var array{n: int} $count */
-            $count = \unpack($short.'n', $read($offset, 2).'  ');
-            $length = $count['n'] * 12 + 4;
-            $dir = $read($offset + 2, $length);
-            if (\strlen($dir) !== $length || $count['n'] < 1) {
-                throw new SourceLimitExceededException('Source TIFF directory is truncated.');
-            }
-
-            $width = $height = null;
-            for ($i = 0; $i < $count['n']; ++$i) {
-                /** @var array{t: int, y: int, c: int, v: int} $entry */
-                $entry = \unpack($short.'t/'.$short.'y/'.$long.'c', $dir, $i * 12);
-                if (330 === $entry['t']) {
-                    throw new SourceLimitExceededException('TIFF sources with SubIFDs are not supported.');
-                }
-                if ((256 === $entry['t'] || 257 === $entry['t']) && 1 === $entry['c'] && (3 === $entry['y'] || 4 === $entry['y'])) {
-                    /** @var array{v: int} $value */
-                    $value = \unpack(3 === $entry['y'] ? $short.'v' : $long.'v', $dir, $i * 12 + 8);
-                    256 === $entry['t'] ? $width = $value['v'] : $height = $value['v'];
-                }
-            }
-            if (null === $width || null === $height || $width < 1 || $height < 1) {
-                throw new SourceLimitExceededException('Source TIFF page dimensions could not be determined from its header.');
-            }
-
-            ++$frames;
-            $pixels += (float) $width * $height;
-            if ($frames > $stopAfter || ($this->maxPixels > 0 && $pixels > $this->maxPixels)) {
-                break;
-            }
-
-            /** @var array{o: int} $next */
-            $next = \unpack($long.'o', $dir, $count['n'] * 12);
-            $offset = $next['o'];
-        }
-
-        $pagePixels = $pixels;
-
-        return $frames;
     }
 }

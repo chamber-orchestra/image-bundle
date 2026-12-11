@@ -244,7 +244,7 @@ class FilterManagerTest extends TestCase
     public function openUsesImagineOpenForFileBinary(): void
     {
         $fileBinary = $this->createMock(FileBinaryInterface::class);
-        $fileBinary->method('getPath')->willReturn('/scores/moonlight_sonata.jpg');
+        $fileBinary->method('getPath')->willReturn(__DIR__.'/../../../Fixtures/moonlight_sonata.jpg');
         $fileBinary->method('getContent')->willReturn('jpeg-content');
         $fileBinary->method('getMimeType')->willReturn('image/jpeg');
         $fileBinary->method('getFormat')->willReturn('jpeg');
@@ -254,7 +254,7 @@ class FilterManagerTest extends TestCase
 
         $this->imagine->expects($this->once())
             ->method('open')
-            ->with('/scores/moonlight_sonata.jpg')
+            ->with(__DIR__.'/../../../Fixtures/moonlight_sonata.jpg')
             ->willReturn($image);
         $this->imagine->expects($this->never())->method('load');
 
@@ -371,7 +371,7 @@ class FilterManagerTest extends TestCase
     private function createMockBinary(string $mimeType, ?string $format): BinaryInterface
     {
         $binary = $this->createMock(BinaryInterface::class);
-        $binary->method('getContent')->willReturn('raw-binary-content');
+        $binary->method('getContent')->willReturn("\x89PNG\r\n\x1a\nraw-binary-content");
         $binary->method('getMimeType')->willReturn($mimeType);
         $binary->method('getFormat')->willReturn($format);
 

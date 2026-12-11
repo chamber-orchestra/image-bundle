@@ -101,6 +101,10 @@ final class ChamberOrchestraImageExtension extends ConfigurableExtension
         $concurrency = $config['concurrency'];
         $container->setParameter('chamber_orchestra_image.concurrency', $concurrency);
 
+        /** @var list<string> $sourceFormats */
+        $sourceFormats = $config['source_formats'];
+        $container->setParameter('chamber_orchestra_image.source_formats', $sourceFormats);
+
         /** @var array{source_bytes: int, source_pixels: int, source_frames: int, imagick: array<string, ?int>} $limits */
         $limits = $config['limits'];
         $container->setParameter('chamber_orchestra_image.limits.source_bytes', $limits['source_bytes']);

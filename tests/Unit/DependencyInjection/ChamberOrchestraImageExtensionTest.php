@@ -20,6 +20,7 @@ use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Resolver\CustomReso
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Resolver\S3ResolverFactory;
 use ChamberOrchestra\ImageBundle\DependencyInjection\Factory\Resolver\WebPathResolverFactory;
 use ChamberOrchestra\ImageBundle\EventSubscriber\FileRemoveSubscriber;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -269,6 +270,48 @@ class ChamberOrchestraImageExtensionTest extends TestCase
         self::assertSame(100_000_000, $container->getParameter('chamber_orchestra_image.limits.source_pixels'));
         self::assertSame(7, $container->getParameter('chamber_orchestra_image.limits.source_frames'));
         self::assertEquals(['memory' => null, 'map' => null, 'area' => 1000, 'disk' => null], $container->getParameter('chamber_orchestra_image.limits.imagick'));
+    }
+
+    #[Test]
+    public function sourceFormatsDefaultToPngWebpJpeg(): void
+    {
+        $container = $this->createMinimalContainer();
+        $container->loadFromExtension('chamber_orchestra_image', []);
+        $this->compileContainer($container);
+
+        self::assertSame(['png', 'webp', 'jpeg'], $container->getParameter('chamber_orchestra_image.source_formats'));
+    }
+
+    #[Test]
+    public function sourceFormatsAcceptGifAndNormaliseJpegAliases(): void
+    {
+        $container = $this->createMinimalContainer();
+        $container->loadFromExtension('chamber_orchestra_image', ['source_formats' => ['png', 'jpg', 'jpe', 'jpeg', 'gif']]);
+        $this->compileContainer($container);
+
+        self::assertSame(['png', 'jpeg', 'gif'], $container->getParameter('chamber_orchestra_image.source_formats'));
+    }
+
+    #[Test]
+    #[DataProvider('invalidSourceFormats')]
+    public function unknownSourceFormatsAreAConfigurationError(array $formats): void
+    {
+        $container = $this->createMinimalContainer();
+        $container->loadFromExtension('chamber_orchestra_image', ['source_formats' => $formats]);
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->compileContainer($container);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     */
+    public static function invalidSourceFormats(): iterable
+    {
+        foreach (['tiff', 'tif', 'pdf', 'bmp', 'svg', 'avif', 'heic', 'psd', 'ico', 'PNG', ''] as $format) {
+            yield 'format '.$format => [['png', $format]];
+        }
+        yield 'empty list' => [[]];
     }
 
     #[Test]

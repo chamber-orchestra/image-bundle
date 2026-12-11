@@ -106,6 +106,31 @@ final readonly class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
                 ->integerNode('concurrency')->defaultValue(0)->min(0)->end()
+                ->arrayNode('source_formats')
+                    ->info('Allowed source image formats, decided by the file signature. gif must be enabled explicitly; jpg and jpe mean jpeg.')
+                    ->defaultValue(['png', 'webp', 'jpeg'])
+                    ->requiresAtLeastOneElement()
+                    ->beforeNormalization()
+                        ->ifArray()
+                        ->then(static function (array $v): array {
+                            $formats = [];
+                            foreach ($v as $format) {
+                                $format = \in_array($format, ['jpg', 'jpe'], true) ? 'jpeg' : $format;
+                                if (!\in_array($format, $formats, true)) {
+                                    $formats[] = $format;
+                                }
+                            }
+
+                            return $formats;
+                        })
+                    ->end()
+                    ->scalarPrototype()
+                        ->validate()
+                            ->ifNotInArray(['png', 'webp', 'jpeg', 'gif'])
+                            ->thenInvalid('Invalid source format "%s". Supported: png, webp, jpeg (jpg, jpe), gif.')
+                        ->end()
+                    ->end()
+                ->end()
                 ->arrayNode('limits')
                     ->info('Source image limits checked from the file headers before decoding. 0 disables a limit.')
                     ->addDefaultsIfNotSet()

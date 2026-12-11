@@ -78,6 +78,8 @@ Built for PHP 8.5 and Symfony 8. A modern, type-safe alternative to LiipImagineB
 | ext-exif | `*` |
 | ext-imagick *(recommended)* | any |
 
+**Source formats:** only PNG, WebP and JPEG sources are accepted by default (GIF via `source_formats`); the format is detected by file signature, never by extension or MIME type. Output formats are unaffected.
+
 **Optional CLI binaries:** `avifenc`, `cwebp`, `cjpeg` (MozJPEG), `pngquant`
 **Optional package:** `aws/aws-sdk-php` (for S3 loader/resolver)
 **Optional extension:** `ext-curl` (required for an S3 resolver with the `http` block)
@@ -145,10 +147,15 @@ chamber_orchestra_image:
     # Max concurrent image processing workers (0 = unlimited, requires symfony/lock)
     concurrency: 0                    # default
 
+    # Allowed SOURCE image formats, decided by the file signature (magic bytes) before anything is decoded;
+    # the extension and any client MIME type are ignored. jpg and jpe mean jpeg. Add gif to accept GIF sources
+    # (animated GIFs are still bounded by limits.source_frames). Any other source (tiff, pdf, bmp, svg, avif, heic,
+    # psd, ico, ...) fails with UnsupportedSourceFormatException (HTTP 422 in the bundle controllers).
+    source_formats: [png, webp, jpeg] # default — allowed values: png, webp, jpeg (jpg, jpe), gif
+
     # Source image limits, checked from the file headers BEFORE the image is decoded (0 = no limit).
     # A source over a limit fails with SourceLimitExceededException (HTTP 422 in the bundle controllers);
     # a source whose dimensions cannot be read from its header is rejected too.
-    # Multipage TIFFs are counted page by page; BigTIFF and TIFFs with SubIFDs cannot be bounded and are rejected explicitly.
     limits:
         source_bytes: 52428800        # default — 50 MiB
         source_pixels: 100000000      # default — width x height x frames (GIF, animated WebP, APNG are counted)
@@ -1006,6 +1013,10 @@ Protocol v2 changes every hash, so all previously issued signed URLs and cache p
 1. Clients using the `exposed` endpoint must switch to the new signer examples and know the filter's `resolver` and `version`; exposed filters must now define `version`.
 2. Custom `SignerInterface` implementations get an extra `array $context = []` argument on `sign()`, `check()` and `getSignedPrefix()`.
 3. Delete the old cache directory/prefix (for example `public/media` or the S3 `media/` prefix) once; stale v1 files are never referenced again and a web server serving them directly would still hand out the old, possibly mixed-up variants.
+
+#### Upgrading: source formats are restricted
+
+Sources are now accepted only in the formats listed in `source_formats` (default `png`, `webp`, `jpeg`; `gif` must be enabled explicitly). **Breaking:** sources of any other format, including AVIF, TIFF, BMP, PDF, SVG, HEIC, PSD and ICO, are refused with `UnsupportedSourceFormatException` (HTTP 422 from the bundle controllers) even when their extension says `.jpg`. The output formats (`output.format`, post-processors, serializer formats) are unchanged. Convert such sources to PNG, WebP or JPEG before they reach the loader; to keep GIF sources add `source_formats: [png, webp, jpeg, gif]`. The TIFF page counter is removed because TIFF is no longer accepted.
 
 ### Per-image generation lock
 

@@ -16,6 +16,7 @@ use ChamberOrchestra\ImageBundle\Binary\FileBinaryInterface;
 use ChamberOrchestra\ImageBundle\Exception\ExceptionInterface;
 use ChamberOrchestra\ImageBundle\Exception\NotLoadableException;
 use ChamberOrchestra\ImageBundle\Exception\SourceLimitExceededException;
+use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 use ChamberOrchestra\ImageBundle\Model\SourceFileResponse;
 use ChamberOrchestra\ImageBundle\Service\FilterService;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -49,7 +50,7 @@ trait ImageControllerTrait
             return new RedirectResponse($redirectUrl ?? (string) $result->url, 302);
         } catch (NotLoadableException) {
             return $this->redirectToDefaultOrNotFound($filterService->getDefaultImageUrl($filter), $path);
-        } catch (SourceLimitExceededException $e) {
+        } catch (SourceLimitExceededException|UnsupportedSourceFormatException $e) {
             throw new HttpException(422, \sprintf('Source image for path "%s" is not processable: %s', $path, $e->getMessage()), $e);
         } catch (ExceptionInterface $e) {
             throw new HttpException(500, \sprintf('Unable to create image for path "%s" and filter "%s". Reason: %s', $path, $filter, $e->getMessage()), $e);
