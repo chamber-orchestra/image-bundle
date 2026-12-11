@@ -417,6 +417,9 @@ This registers a filesystem loader from `%kernel.project_dir%/public`, a `web_pa
 
 ### Twig macros
 
+> Twig 4 does not accept a macro call that omits an argument without a default, nor a variable the macro does not receive. The optional arguments of the macros below have defaults
+> (`attr = {}`, `picture_attr = {}`, `translation_domain = null`) and the suite is run on Twig 3 and on Twig 4.0.0-beta1.
+
 The bundle ships responsive `<picture>` macros that generate AVIF, WebP, and fallback `<source>` elements with 1x/2x/3x srcset variants. Import and use them in any template:
 
 ```twig
