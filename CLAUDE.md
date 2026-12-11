@@ -69,7 +69,7 @@ composer run-script cs-check
 ### Configuration
 
 Config tree under `chamber_orchestra_image`:
-- `driver`: Gd, Imagick, or Gmagick
+- `driver`: Gd or Imagick
 - `filters`: named filter definitions with `output`, `processors`, `post_processors`
 - `resolvers`: named resolver configs. The `s3` resolver (`S3ResolverFactory`) takes optional `http`
   (`connect_timeout`, `timeout`: finite floats >= 0.001) and `retries` (`mode`: legacy|standard|adaptive,

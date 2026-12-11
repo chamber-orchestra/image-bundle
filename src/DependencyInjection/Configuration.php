@@ -84,7 +84,6 @@ final readonly class Configuration implements ConfigurationInterface
                             return match (\strtolower($v)) {
                                 'gd' => ImagineDriver::Gd->value,
                                 'imagick' => ImagineDriver::Imagick->value,
-                                'gmagick' => ImagineDriver::Gmagick->value,
                                 default => $v,
                             };
                         })

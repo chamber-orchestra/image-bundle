@@ -83,7 +83,6 @@
   },
   "require-dev": {
     "ext-gd": "*",
-    "ext-gmagick": "*",
     "ext-imagick": "*",
     "aws/aws-sdk-php": "^3.395",
     "chamber-orchestra/view-bundle": "8.2.*",
@@ -100,7 +99,6 @@
   "suggest": {
     "ext-imagick": "Recommended image driver — enables WebP, AVIF, and advanced format support",
     "ext-gd": "Alternative image driver — lighter footprint, limited format support",
-    "ext-gmagick": "Alternative image driver via GraphicsMagick",
     "twig/twig": "Required for image_filter, fit, fill, optimize, and avif Twig filters and responsive <picture> macros",
     "aws/aws-sdk-php": "Required for S3 loader and resolver support (MinIO, DigitalOcean Spaces)",
     "ext-curl": "Required for an S3 resolver with the http block",

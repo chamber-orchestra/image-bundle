@@ -44,7 +44,7 @@ jobs:
             ${{ runner.os }}-php-8.5-composer-
 
       - name: Install dependencies
-        run: composer install --prefer-dist --no-progress --no-interaction --ignore-platform-req=ext-gmagick
+        run: composer install --prefer-dist --no-progress --no-interaction
 
       - name: Run test suite
         run: composer run-script test

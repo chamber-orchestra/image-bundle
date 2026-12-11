@@ -55,7 +55,7 @@ Built for PHP 8.5 and Symfony 8. A modern, type-safe alternative to LiipImagineB
 - **Concurrency control** — limit parallel processing workers via distributed locks (requires `symfony/lock`)
 - **Content-addressed caching** — URL changes when the image or options change; safe for `Cache-Control: immutable`
 - **Auto cache invalidation** via event subscriber (integrates with `chamber-orchestra/file-bundle`)
-- **Imagick, GD, Gmagick** drivers — configurable via short aliases (`gd`, `imagick`, `gmagick`) or FQCN
+- **Imagick and GD** drivers — configurable via short aliases (`gd`, `imagick`) or FQCN
 - **Configurable binary paths** — set paths for `pngquant`, `cjpeg`, `cwebp`, `avifenc` in bundle config
 - **SSRF protection** — `StreamLoader` validates URI schemes (both `scheme://` and compact `scheme:` forms) against an allowlist (default: `file`, `data`)
 - **DoS protection** — pixel budget (25 MP), density cap (4x), and post-processor timeout cap (300s) prevent resource exhaustion
@@ -119,8 +119,8 @@ _chamber_orchestra_image:
 chamber_orchestra_image:
 
     # Imagine driver — short alias or FQCN
-    # Aliases: gd | imagick | gmagick
-    # FQCN:   Imagine\Imagick\Imagine | Imagine\Gd\Imagine | Imagine\Gmagick\Imagine
+    # Aliases: gd | imagick
+    # FQCN:   Imagine\Imagick\Imagine | Imagine\Gd\Imagine
     driver: imagick                   # default (resolves to Imagine\Imagick\Imagine)
 
     # Default resolver name (must match a key under "resolvers")
@@ -1862,7 +1862,7 @@ Because image URLs are content-addressed (the hash changes when the source or op
 - **Custom post-processors**: implement `PostProcessorInterface`, auto-tagged `chamber_orchestra_image.filter.post_processor`, and add `#[AsTaggedItem(index: 'my_post_filter')]` to set the key used in `filters.<name>.post_processors`
 - **Custom loaders**: implement `LoaderFactoryInterface`, register in your bundle's `build()` method
 - **Custom resolvers**: implement `ResolverFactoryInterface`, register in your bundle's `build()` method, or use `type: custom` with a service ID
-- **Enums**: `ImageFormat` (png, jpg, webp, avif, ...) and `ImagineDriver` (Gd, Imagick, Gmagick) are available for type-safe configuration
+- **Enums**: `ImageFormat` (png, jpg, webp, avif, ...) and `ImagineDriver` (Gd, Imagick) are available for type-safe configuration
 
 ---
 

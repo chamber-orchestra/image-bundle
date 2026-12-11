@@ -15,7 +15,6 @@ enum ImagineDriver: string
 {
     case Gd = 'Imagine\Gd\Imagine';
     case Imagick = 'Imagine\Imagick\Imagine';
-    case Gmagick = 'Imagine\Gmagick\Imagine';
 
     /**
      * @return list<string>
@@ -30,7 +29,6 @@ enum ImagineDriver: string
         return match (\strtolower($alias)) {
             'gd' => self::Gd,
             'imagick' => self::Imagick,
-            'gmagick' => self::Gmagick,
             default => self::from($alias),
         };
     }
