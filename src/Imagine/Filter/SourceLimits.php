@@ -32,6 +32,7 @@ readonly class SourceLimits
      * @param list<string>                                               $formats        allowed source formats: png, webp, jpeg, svg, avif, heic, gif
      * @param int                                                        $maxSvgBytes    byte limit of an SVG source (it is parsed in memory); 0 = use $maxBytes, or 50 MiB when that is 0 too
      * @param int                                                        $maxSvgElements most elements an SVG may have: every element costs rendering time
+     * @param int                                                        $maxSvgNumber   largest stroke-width, font-size, r, rx, ry and transform factor of an SVG, in pixels
      */
     public function __construct(
         private int $maxBytes = self::DEFAULT_BYTES,
@@ -41,6 +42,7 @@ readonly class SourceLimits
         private array $formats = ['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'],
         private int $maxSvgBytes = 1_048_576,
         private int $maxSvgElements = 10_000,
+        private int $maxSvgNumber = 10_000,
     ) {
     }
 
@@ -98,7 +100,7 @@ readonly class SourceLimits
         }
 
         if ('svg' === $format) {
-            [$clean, $dimensions, $images] = SvgInspector::inspect($read(0, $size), $this->maxSvgElements);
+            [$clean, $dimensions, $images] = SvgInspector::inspect($read(0, $size), $this->maxSvgElements, $this->maxSvgNumber);
             $pixels = $this->pixelsOf($dimensions, 1);
             foreach ($images as $image) {
                 // an embedded image is a source of its own: same format allowlist, same header checks, one shared pixel budget

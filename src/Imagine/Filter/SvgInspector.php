@@ -35,7 +35,12 @@ final class SvgInspector
     private const FORBIDDEN_ELEMENTS = ['script', 'foreignobject', 'iframe', 'embed', 'object', 'audio', 'video'];
     private const FORBIDDEN_TEXT = ['javascript:', 'vbscript:', '@import', 'image-set(', 'expression('];
     private const MAX_DATA_IMAGES = 16;
-    private const UNITS = ['' => 1.0, 'px' => 1.0, 'pt' => 4 / 3, 'pc' => 16.0, 'mm' => 96 / 25.4, 'cm' => 96 / 2.54, 'in' => 96.0, 'em' => 16.0, 'ex' => 8.0];
+    private const UNITS = ['' => 1.0, 'px' => 1.0, 'pt' => 4 / 3, 'pc' => 16.0, 'mm' => 96 / 25.4, 'cm' => 96 / 2.54, 'in' => 96.0, 'em' => 16.0, 'ex' => 8.0, 'rem' => 16.0, '%' => 1.0];
+    private const NUMBER = '[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?';
+    // geometry numbers that cost ImageMagick memory out of proportion to the output (measured, see the README)
+    private const GEOMETRY = ['stroke-width', 'font-size', 'font', 'r', 'rx', 'ry'];
+    private const KEYWORDS = ['inherit', 'initial', 'unset', 'normal', 'auto', 'none', 'medium', 'smaller', 'larger', 'xx-small', 'x-small', 'small', 'large', 'x-large', 'xx-large'];
+    private const SIZING = ['width', 'height', 'viewbox', 'preserveaspectratio'];
 
     /**
      * @return array{string, ?array{float, float}, list<string>} the re-serialised root element (what must be rasterised: no
@@ -46,7 +51,7 @@ final class SvgInspector
      * @throws UnsupportedSourceFormatException
      * @throws SourceLimitExceededException
      */
-    public static function inspect(string $xml, int $maxElements = 10_000): array
+    public static function inspect(string $xml, int $maxElements = 10_000, int $maxNumber = 10_000): array
     {
         if (\str_contains($xml, "\0") || \str_starts_with($xml, "\xFF\xFE") || \str_starts_with($xml, "\xFE\xFF")
             || \preg_match('/<!(DOCTYPE|ENTITY)/i', $xml)
@@ -79,11 +84,40 @@ final class SvgInspector
             self::checkElement($element, $images);
         }
 
-        $size = self::size($root);
+        // ImageMagick compares attribute names case-insensitively and the last one wins: refuse any ambiguity
+        $sizing = [];
+        foreach ($root->attributes ?? [] as $attribute) {
+            $name = self::bare($attribute->nodeName);
+            if (\in_array($name, self::SIZING, true)) {
+                if (isset($sizing[$name])) {
+                    self::refuse();
+                }
+                $sizing[$name] = $attribute;
+            }
+        }
+        $box = self::box((string) ($sizing['viewbox']->value ?? ''));
+        $size = self::size((string) ($sizing['width']->value ?? ''), (string) ($sizing['height']->value ?? ''), $box);
+        self::checkNumbers($root, \max(1.0, null !== $size && null !== $box ? \max($size[0] / $box[2], $size[1] / $box[3]) : 1.0), (float) $maxNumber);
+
+        foreach ($sizing as $attribute) {
+            $root->removeAttributeNode($attribute);
+        }
         if (null !== $size) {
             // ImageMagick renders exactly this, whatever it would derive from the viewBox
             $root->setAttribute('width', \number_format($size[0], 0, '', ''));
             $root->setAttribute('height', \number_format($size[1], 0, '', ''));
+            if (null !== $box) {
+                $root->setAttribute('viewBox', \sprintf('%.12G %.12G %.12G %.12G', ...$box));
+            }
+        }
+
+        // Comments, processing instructions and CDATA are not content: only elements, attributes and plain text are rendered
+        foreach (\iterator_to_array((new \DOMXPath($dom))->query('//comment()|//processing-instruction()|//text()') ?: []) as $node) {
+            if ($node instanceof \DOMCdataSection) {
+                $node->parentNode?->replaceChild($dom->createTextNode($node->data), $node);
+            } elseif (!$node instanceof \DOMText) {
+                $node->parentNode?->removeChild($node);
+            }
         }
 
         return [(string) $dom->saveXML($root), $size, $images];
@@ -170,21 +204,31 @@ final class SvgInspector
     }
 
     /**
-     * @return ?array{float, float}
+     * @return ?array{float, float, float, float} x, y, width and height of a valid viewBox
      */
-    private static function size(\DOMElement $root): ?array
+    private static function box(string $viewBox): ?array
     {
-        $box = null;
-        $parts = \preg_split('/[\s,]+/', \trim($root->getAttribute('viewBox')));
-        if (\is_array($parts) && 4 === \count($parts) && \is_numeric($parts[2]) && \is_numeric($parts[3]) && (float) $parts[2] > 0 && (float) $parts[3] > 0) {
-            $box = [(float) $parts[2], (float) $parts[3]];
+        $parts = \preg_split('/[\s,]+/', \trim($viewBox));
+        if (\is_array($parts) && 4 === \count($parts) && \array_filter($parts, 'is_numeric') === $parts && (float) $parts[2] > 0 && (float) $parts[3] > 0) {
+            return [(float) $parts[0], (float) $parts[1], (float) $parts[2], (float) $parts[3]];
         }
 
-        $w = self::length($root->getAttribute('width'));
-        $h = self::length($root->getAttribute('height'));
+        return null;
+    }
+
+    /**
+     * @param ?array{float, float, float, float} $box
+     *
+     * @return ?array{float, float}
+     */
+    private static function size(string $width, string $height, ?array $box): ?array
+    {
+        $w = self::length($width);
+        $h = self::length($height);
         if (false === $w || false === $h) {
             return null;
         }
+        $box = null !== $box ? [$box[2], $box[3]] : null;
 
         $size = match (true) {
             null !== $w && null !== $h => [$w, $h],
@@ -229,6 +273,160 @@ final class SvgInspector
         }
 
         return $number > 0 && \is_finite($number) ? $number * self::UNITS[$unit] : false;
+    }
+
+    /**
+     * Fail closed on geometry numbers that make ImageMagick allocate memory out of proportion to the output: measured, a
+     * stroke costs ~46 bytes per pixel of its (scaled) width, a circle radius ~4 KiB per unit between 1e4 and 1e7. Every
+     * stroke-width, font-size, r, rx, ry and transform factor, in an attribute, a style attribute or a style block, must be
+     * a plain number (unit and exponent allowed) up to $max; the product of the largest cumulative scale (viewBox
+     * and transform factors, never below 1) and the largest stroke-width or font-size must stay under $max too, whatever
+     * inherits what. Anything that is not a plain number or a CSS keyword is refused: ImageMagick reads it with strtod
+     * (hex floats, inf, nan).
+     */
+    private static function checkNumbers(\DOMElement $root, float $rootScale, float $max): void
+    {
+        $scale = $rootScale;
+        $widest = 1.0; // the default stroke-width is 1
+        $styles = [];
+        $walk = static function (\DOMElement $element, float $inherited) use (&$walk, &$scale, &$widest, &$styles, $max, $root): void {
+            $name = self::bare($element->nodeName);
+            if ('style' === $name) {
+                $styles[] = $element->textContent;
+            }
+            $declarations = [];
+            foreach ($element->attributes ?? [] as $attribute) {
+                $attr = self::bare($attribute->nodeName);
+                if ('style' === $attr) {
+                    $declarations = [...$declarations, ...self::declarations($attribute->value, true)];
+                } else {
+                    $declarations[] = [$attr, $attribute->value];
+                }
+                if ('svg' === $name && $element !== $root && \in_array($attr, self::SIZING, true)) {
+                    self::refuse(); // a nested svg that sizes itself rescales everything below it
+                }
+            }
+            foreach ($declarations as [$property, $value]) {
+                if (\str_ends_with($property, 'transform')) {
+                    $inherited *= self::transformScale($value, $max);
+                } elseif (\in_array($property, self::GEOMETRY, true)) {
+                    $largest = self::largestNumber($property, $value, $max);
+                    if ('stroke-width' === $property || 'font-size' === $property || 'font' === $property) {
+                        $widest = \max($widest, $largest);
+                    }
+                }
+            }
+            $scale = \max($scale, $inherited);
+            foreach ($element->childNodes as $child) {
+                if ($child instanceof \DOMElement) {
+                    $walk($child, $inherited);
+                }
+            }
+        };
+        $walk($root, $rootScale);
+
+        foreach ($styles as $css) {
+            foreach (self::declarations($css, false) as [$property, $value]) {
+                if (\str_ends_with($property, 'transform')) {
+                    self::refuse(); // applies to unknown elements: its factors cannot be accumulated
+                }
+                if (\in_array($property, self::GEOMETRY, true)) {
+                    $widest = \max($widest, self::largestNumber($property, $value, $max));
+                }
+            }
+        }
+
+        if ($scale > $max || $scale * $widest > $max) {
+            self::tooLarge();
+        }
+    }
+
+    /**
+     * @return list<array{string, string}> lower-cased property and its value of every declaration
+     */
+    private static function declarations(string $css, bool $attribute): array
+    {
+        if ($attribute && \str_contains($css, '/*')) {
+            self::refuse();
+        }
+        $css = (string) \preg_replace('~/\*.*?(?:\*/|$)~s', ' ', $css);
+
+        \preg_match_all('/([a-z-]+)\s*:\s*([^;{}]*)/i', $css, $m, \PREG_SET_ORDER);
+
+        return \array_map(static fn (array $d): array => [\strtolower($d[1]), \trim((string) \preg_replace('/!\s*important\s*$/i', '', $d[2]))], $m);
+    }
+
+    /**
+     * @return float the largest pixel value of a length list (0 for a keyword)
+     */
+    private static function largestNumber(string $property, string $value, float $max): float
+    {
+        $value = \trim($value);
+        if (\in_array(\strtolower($value), self::KEYWORDS, true)) {
+            return 0.0;
+        }
+        $number = '('.self::NUMBER.')(px|pt|pc|mm|cm|in|em|ex|rem|%)?';
+        // the font shorthand may carry a style, a family and a line height around its size: every number in it counts
+        $list = '/^'.$number.'(?:[\s,]+'.$number.')*$/i';
+        if (!\preg_match($list, $value) && ('font' !== $property || !\preg_match('~^[\w\s,./"\'%+-]*$~', $value) || \preg_match('/\b(?:0x|inf|nan)/i', $value))) {
+            self::refuse();
+        }
+        \preg_match_all('~(?<![\w.])'.$number.'~i', $value, $found, \PREG_SET_ORDER);
+        $largest = 0.0;
+        foreach ($found as $one) {
+            $pixels = \abs((float) $one[1]) * self::UNITS[\strtolower($one[2] ?? '')];
+            if (!\is_finite($pixels) || $pixels > $max) {
+                self::tooLarge();
+            }
+            $largest = \max($largest, $pixels);
+        }
+
+        return $largest;
+    }
+
+    /**
+     * @return float the factor by which the transform list can enlarge geometry (never below 1)
+     */
+    private static function transformScale(string $value, float $max): float
+    {
+        $value = \trim($value);
+        $function = '(matrix|translate|scale|rotate|skewx|skewy)\s*\(([^()]*)\)';
+        if ('' === $value || !\preg_match('/^(?:'.$function.'[\s,]*)+$/i', $value)) {
+            self::refuse();
+        }
+        \preg_match_all('/'.$function.'/i', $value, $m, \PREG_SET_ORDER);
+
+        $factor = 1.0;
+        foreach ($m as [, $name, $arguments]) {
+            $numbers = [];
+            foreach (\preg_split('/[\s,]+/', \trim($arguments)) ?: [] as $argument) {
+                if (!\preg_match('/^('.self::NUMBER.')(?:px|deg)?$/i', $argument, $one)) {
+                    self::refuse();
+                }
+                if (\abs((float) $one[1]) > $max) {
+                    self::tooLarge();
+                }
+                $numbers[] = (float) $one[1];
+            }
+            $name = \strtolower($name);
+            $one = match ($name) {
+                'matrix' => 6 === \count($numbers) ? \sqrt($numbers[0] ** 2 + $numbers[1] ** 2 + $numbers[2] ** 2 + $numbers[3] ** 2) : self::refuse(),
+                'scale' => \count($numbers) > 0 && \count($numbers) <= 2 ? \max(\array_map('abs', $numbers)) : self::refuse(),
+                'skewx', 'skewy' => 1 === \count($numbers) ? \abs(\tan(\deg2rad($numbers[0]))) : self::refuse(),
+                default => 1.0,
+            };
+            if (!\is_finite($one) || $one > $max) {
+                self::tooLarge();
+            }
+            $factor *= \max(1.0, $one);
+        }
+
+        return $factor;
+    }
+
+    private static function tooLarge(): never
+    {
+        throw new SourceLimitExceededException('Source image uses geometry numbers above the limit.');
     }
 
     private static function refuse(): never
