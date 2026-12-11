@@ -31,6 +31,9 @@ use Symfony\Component\Mime\MimeTypes;
  */
 class SvgSourceTest extends TestCase
 {
+    /** SVG is an option: the tests that exercise it enable it the way an application does. */
+    private const array FORMATS = ['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'];
+
     private const NS = 'xmlns="http://www.w3.org/2000/svg"';
     private const XLINK = 'xmlns:xlink="http://www.w3.org/1999/xlink"';
 
@@ -238,7 +241,7 @@ class SvgSourceTest extends TestCase
     #[DataProvider('accepted')]
     public function aSafeSvgPassesAtTheExactPixelBoundaryForFileAndString(string $svg, int $pixels): void
     {
-        $limits = new SourceLimits(maxPixels: $pixels);
+        $limits = new SourceLimits(maxPixels: $pixels, formats: self::FORMATS);
 
         foreach ([new Binary($svg, 'image/png', 'png'), new FileBinary($this->write($svg, 'a.png'), 'image/png', 'png')] as $binary) {
             $clean = $limits->assertAcceptable($binary);
@@ -254,7 +257,7 @@ class SvgSourceTest extends TestCase
     public function oneBelowTheBoundaryIsALimitBreach(string $svg, int $pixels): void
     {
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits(maxPixels: $pixels - 1))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+        (new SourceLimits(maxPixels: $pixels - 1, formats: self::FORMATS))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
     }
 
     #[Test]
@@ -263,7 +266,7 @@ class SvgSourceTest extends TestCase
     {
         foreach ([new Binary($source, 'image/svg+xml', 'svg'), new FileBinary($this->write($source, 'a.svg'), 'image/svg+xml', 'svg')] as $binary) {
             try {
-                (new SourceLimits())->assertAcceptable($binary);
+                (new SourceLimits(formats: self::FORMATS))->assertAcceptable($binary);
                 self::fail('The source must be refused.');
             } catch (UnsupportedSourceFormatException $e) {
                 self::assertSame('Source image format is not allowed.', $e->getMessage());
@@ -277,7 +280,7 @@ class SvgSourceTest extends TestCase
     {
         foreach ([new Binary($svg, 'image/svg+xml', 'svg'), new FileBinary($this->write($svg, 'a.svg'), 'image/svg+xml', 'svg')] as $binary) {
             try {
-                (new SourceLimits())->assertAcceptable($binary);
+                (new SourceLimits(formats: self::FORMATS))->assertAcceptable($binary);
                 self::fail('The source must be refused.');
             } catch (SourceLimitExceededException) {
                 $this->addToAssertionCount(1);
@@ -288,7 +291,7 @@ class SvgSourceTest extends TestCase
     #[Test]
     public function safetyIsCheckedEvenWhenAllLimitsAreOff(): void
     {
-        $limits = new SourceLimits(0, 0, 0);
+        $limits = new SourceLimits(0, 0, 0, formats: self::FORMATS);
 
         self::assertNotNull($limits->assertAcceptable(new Binary(self::svg(''), 'image/svg+xml', 'svg')));
 
@@ -301,12 +304,12 @@ class SvgSourceTest extends TestCase
     {
         $svg = self::svg('viewBox="0 0 1 1"', '<!--'.\str_repeat('x', 2000).'-->');
 
-        (new SourceLimits(maxSvgBytes: 3000))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+        (new SourceLimits(maxSvgBytes: 3000, formats: self::FORMATS))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
         $this->addToAssertionCount(1);
 
         // over its own limit, although far under source_bytes
         try {
-            (new SourceLimits(maxSvgBytes: 1000))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+            (new SourceLimits(maxSvgBytes: 1000, formats: self::FORMATS))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
             self::fail('The source must be refused.');
         } catch (SourceLimitExceededException) {
             $this->addToAssertionCount(1);
@@ -314,7 +317,7 @@ class SvgSourceTest extends TestCase
 
         // the default svg limit is 1 MiB
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits())->assertAcceptable(new Binary(self::svg('viewBox="0 0 1 1"', '<!--'.\str_repeat('x', 1_048_576).'-->'), 'image/svg+xml', 'svg'));
+        (new SourceLimits(formats: self::FORMATS))->assertAcceptable(new Binary(self::svg('viewBox="0 0 1 1"', '<!--'.\str_repeat('x', 1_048_576).'-->'), 'image/svg+xml', 'svg'));
     }
 
     #[Test]
@@ -323,14 +326,14 @@ class SvgSourceTest extends TestCase
         $svg = self::svg('viewBox="0 0 1 1"', '<!--'.\str_repeat('x', 2000).'-->');
 
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits(maxBytes: 1000, maxSvgBytes: 0))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+        (new SourceLimits(maxBytes: 1000, maxSvgBytes: 0, formats: self::FORMATS))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
     }
 
     #[Test]
     public function sourceBytesStillCapsAnSvg(): void
     {
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits(maxBytes: 100, maxSvgBytes: 10_000))->assertAcceptable(new Binary(self::svg(), 'image/svg+xml', 'svg'));
+        (new SourceLimits(maxBytes: 100, maxSvgBytes: 10_000, formats: self::FORMATS))->assertAcceptable(new Binary(self::svg(), 'image/svg+xml', 'svg'));
     }
 
     #[Test]
@@ -343,7 +346,7 @@ class SvgSourceTest extends TestCase
     #[Test]
     public function theReSerialisedDocumentDropsEverythingOutsideTheRoot(): void
     {
-        $clean = (new SourceLimits())->assertAcceptable(new Binary(
+        $clean = (new SourceLimits(formats: self::FORMATS))->assertAcceptable(new Binary(
             "\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<?xml-stylesheet href=\"http://evil.example/a.css\"?><!-- c -->".self::svg('viewBox="0 0 10 10"', '<rect/>').'<!-- tail -->',
             'image/svg+xml',
             'svg',
@@ -363,13 +366,13 @@ class SvgSourceTest extends TestCase
 
         // decided by the signature as PNG, whose header does not parse
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits())->assertAcceptable(new Binary($polyglot, 'image/png', 'png'));
+        (new SourceLimits(formats: self::FORMATS))->assertAcceptable(new Binary($polyglot, 'image/png', 'png'));
     }
 
     #[Test]
     public function aPngNamedSvgIsAPngAndAnSvgNamedPngIsAnSvg(): void
     {
-        $limits = new SourceLimits();
+        $limits = new SourceLimits(formats: self::FORMATS);
 
         self::assertNotNull($limits->assertAcceptable(new FileBinary($this->write(self::svg(), 'a.png'), 'image/png', 'png')));
         $this->expectException(UnsupportedSourceFormatException::class);
@@ -402,7 +405,7 @@ class SvgSourceTest extends TestCase
     public function theDecoderReceivesTheValidatedDocumentNotThePath(): void
     {
         $source = '<?xml version="1.0"?><!-- c -->'.self::svg('viewBox="0 0 10 10"', '<rect/>');
-        $clean = (new SourceLimits())->assertAcceptable(new Binary($source, 'image/svg+xml', 'svg'));
+        $clean = (new SourceLimits(formats: self::FORMATS))->assertAcceptable(new Binary($source, 'image/svg+xml', 'svg'));
 
         $imagine = $this->createMock(ImagineInterface::class);
         $imagine->expects(self::never())->method('open');
@@ -417,9 +420,9 @@ class SvgSourceTest extends TestCase
     {
         $svg = self::svg('width="10" height="10"', '<image href="'.self::data(self::png(6, 6)).'"/><image href="'.self::data(self::png(6, 6)).'"/>');
 
-        (new SourceLimits(maxPixels: 172))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+        (new SourceLimits(maxPixels: 172, formats: self::FORMATS))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits(maxPixels: 171))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+        (new SourceLimits(maxPixels: 171, formats: self::FORMATS))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
     }
 
     #[Test]
@@ -437,22 +440,22 @@ class SvgSourceTest extends TestCase
     {
         $svg = self::svg('viewBox="0 0 1 1"', \str_repeat('<g/>', 20));
 
-        self::assertNotNull((new SourceLimits(maxSvgElements: 21))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg')));
+        self::assertNotNull((new SourceLimits(maxSvgElements: 21, formats: self::FORMATS))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg')));
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits(maxSvgElements: 20))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
+        (new SourceLimits(maxSvgElements: 20, formats: self::FORMATS))->assertAcceptable(new Binary($svg, 'image/svg+xml', 'svg'));
     }
 
     #[Test]
     public function theRenderedSizeIsWrittenExplicitlyOnTheRoot(): void
     {
-        $clean = (string) (new SourceLimits())->assertAcceptable(new Binary(self::svg('width="200" viewBox="0 0 100 50"', '<rect/>'), 'image/svg+xml', 'svg'));
+        $clean = (string) (new SourceLimits(formats: self::FORMATS))->assertAcceptable(new Binary(self::svg('width="200" viewBox="0 0 100 50"', '<rect/>'), 'image/svg+xml', 'svg'));
         $root = (new \DOMDocument());
         $root->loadXML($clean);
 
         self::assertSame('200', $root->documentElement?->getAttribute('width'));
         self::assertSame('100', $root->documentElement?->getAttribute('height'));
 
-        $clean = (string) (new SourceLimits())->assertAcceptable(new Binary(self::svg('viewBox="0 0 100 50"'), 'image/svg+xml', 'svg'));
+        $clean = (string) (new SourceLimits(formats: self::FORMATS))->assertAcceptable(new Binary(self::svg('viewBox="0 0 100 50"'), 'image/svg+xml', 'svg'));
         self::assertStringContainsString('width="100"', $clean);
         self::assertStringContainsString('height="50"', $clean);
     }
@@ -476,7 +479,7 @@ class SvgSourceTest extends TestCase
             new ServiceLocator([]),
             $imagine,
             new MimeTypes(),
-            new SourceLimits(),
+            new SourceLimits(formats: self::FORMATS),
         );
     }
 

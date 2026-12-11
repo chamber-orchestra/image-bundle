@@ -39,7 +39,7 @@ readonly class SourceLimits
         private int $maxPixels = 100_000_000,
         private int $maxFrames = 100,
         private array $imagick = [],
-        private array $formats = ['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'],
+        private array $formats = ['png', 'webp', 'jpeg', 'avif', 'heic'],
         private int $maxSvgBytes = 1_048_576,
         private int $maxSvgElements = 10_000,
         private int $maxSvgNumber = 10_000,

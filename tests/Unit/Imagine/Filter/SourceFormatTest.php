@@ -51,7 +51,6 @@ class SourceFormatTest extends TestCase
     public static function allowedByDefault(): iterable
     {
         yield 'png' => [self::PNG.\str_repeat("\0", 30)];
-        yield 'svg' => ['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'];
         yield 'jpeg' => ["\xFF\xD8\xFF\xE0".\str_repeat("\0", 30)];
         yield 'webp' => ['RIFF'."\x10\0\0\0".'WEBPVP8 '.\str_repeat("\0", 30)];
     }
@@ -109,6 +108,22 @@ class SourceFormatTest extends TestCase
             } catch (UnsupportedSourceFormatException $e) {
                 self::assertSame('Source image format is not allowed.', $e->getMessage());
             }
+        }
+    }
+
+    #[Test]
+    public function svgIsAnOptionRefusedByDefaultAndAcceptedWhenEnabled(): void
+    {
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
+
+        foreach ([new Binary($svg, 'image/svg+xml', 'svg'), new FileBinary($this->write($svg), 'image/svg+xml', 'svg')] as $binary) {
+            try {
+                (new SourceLimits(maxBytes: 0, maxPixels: 0, maxFrames: 0))->assertAcceptable($binary);
+                self::fail('svg is not in the default formats');
+            } catch (UnsupportedSourceFormatException) {
+                $this->addToAssertionCount(1);
+            }
+            self::assertNotNull((new SourceLimits(maxBytes: 0, maxPixels: 0, maxFrames: 0, formats: ['png', 'webp', 'jpeg', 'svg']))->assertAcceptable($binary));
         }
     }
 

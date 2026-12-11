@@ -279,7 +279,7 @@ class ChamberOrchestraImageExtensionTest extends TestCase
         $container->loadFromExtension('chamber_orchestra_image', []);
         $this->compileContainer($container);
 
-        self::assertSame(['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'], $container->getParameter('chamber_orchestra_image.source_formats'));
+        self::assertSame(['png', 'webp', 'jpeg', 'avif', 'heic'], $container->getParameter('chamber_orchestra_image.source_formats'), 'svg and gif are options, not defaults');
         self::assertSame(1_048_576, $container->getParameter('chamber_orchestra_image.limits.svg_source_bytes'));
         self::assertSame(10_000, $container->getParameter('chamber_orchestra_image.limits.svg_elements'));
     }

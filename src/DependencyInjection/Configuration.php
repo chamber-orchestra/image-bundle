@@ -108,7 +108,7 @@ final readonly class Configuration implements ConfigurationInterface
                 ->integerNode('concurrency')->defaultValue(0)->min(0)->end()
                 ->arrayNode('source_formats')
                     ->info('Allowed source image formats, decided by the file content (signature, ISO-BMFF brands, SVG root element). gif must be enabled explicitly; jpg and jpe mean jpeg, heif means heic.')
-                    ->defaultValue(['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'])
+                    ->defaultValue(['png', 'webp', 'jpeg', 'avif', 'heic'])
                     ->requiresAtLeastOneElement()
                     ->beforeNormalization()
                         ->ifArray()

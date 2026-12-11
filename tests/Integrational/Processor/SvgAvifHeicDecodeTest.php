@@ -31,6 +31,9 @@ use Symfony\Component\Mime\MimeTypes;
  */
 class SvgAvifHeicDecodeTest extends TestCase
 {
+    /** SVG is an option: the tests that exercise it enable it the way an application does. */
+    private const array FORMATS = ['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'];
+
     private string $dir;
 
     protected function setUp(): void
@@ -54,7 +57,7 @@ class SvgAvifHeicDecodeTest extends TestCase
     {
         $bytes = $this->encode('avif', 40, 30);
 
-        $limits = new SourceLimits(maxPixels: 40 * 30);
+        $limits = new SourceLimits(maxPixels: 40 * 30, formats: self::FORMATS);
         self::assertNull($limits->assertAcceptable(new Binary($bytes, 'image/avif', 'avif')));
         \file_put_contents($this->dir.'/a.avif', $bytes);
         self::assertNull($limits->assertAcceptable(new FileBinary($this->dir.'/a.avif', 'image/avif', 'avif')));
@@ -63,7 +66,7 @@ class SvgAvifHeicDecodeTest extends TestCase
         self::assertSame([40, 30], [$image->getSize()->getWidth(), $image->getSize()->getHeight()]);
 
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits(maxPixels: 40 * 30 - 1))->assertAcceptable(new Binary($bytes, 'image/avif', 'avif'));
+        (new SourceLimits(maxPixels: 40 * 30 - 1, formats: self::FORMATS))->assertAcceptable(new Binary($bytes, 'image/avif', 'avif'));
     }
 
     #[Test]
@@ -71,7 +74,7 @@ class SvgAvifHeicDecodeTest extends TestCase
     {
         $bytes = $this->encode('heic', 40, 30);
 
-        self::assertNull((new SourceLimits(maxPixels: 40 * 30))->assertAcceptable(new Binary($bytes, 'image/heic', 'heic')));
+        self::assertNull((new SourceLimits(maxPixels: 40 * 30, formats: self::FORMATS))->assertAcceptable(new Binary($bytes, 'image/heic', 'heic')));
         $image = (new \Imagine\Imagick\Imagine())->load($bytes);
         self::assertSame([40, 30], [$image->getSize()->getWidth(), $image->getSize()->getHeight()]);
     }
@@ -84,7 +87,7 @@ class SvgAvifHeicDecodeTest extends TestCase
         }
 
         foreach ([['width="40" viewBox="0 0 50 60"', 40, 60], ['height="40" viewBox="0 0 50 60"', 50, 40], ['width="10pt" height="10pt"', 14, 14], ['width="2em" height="2em"', 32, 32]] as [$attributes, $w, $h]) {
-            $clean = (new SourceLimits())->assertAcceptable(new Binary('<svg xmlns="http://www.w3.org/2000/svg" '.$attributes.'><rect width="3" height="3"/></svg>', 'image/svg+xml', 'svg'));
+            $clean = (new SourceLimits(formats: self::FORMATS))->assertAcceptable(new Binary('<svg xmlns="http://www.w3.org/2000/svg" '.$attributes.'><rect width="3" height="3"/></svg>', 'image/svg+xml', 'svg'));
             $size = (new \Imagine\Imagick\Imagine())->load((string) $clean)->getSize();
 
             self::assertSame([$w, $h], [$size->getWidth(), $size->getHeight()], $attributes);
@@ -92,7 +95,7 @@ class SvgAvifHeicDecodeTest extends TestCase
 
         // the reviewer's case: ImageMagick would have rendered 16000x16000 from the 16000x160 that was measured
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits())->assertAcceptable(new Binary('<svg xmlns="http://www.w3.org/2000/svg" width="16000" viewBox="0 0 1600000 16000"/>', 'image/svg+xml', 'svg'));
+        (new SourceLimits(formats: self::FORMATS))->assertAcceptable(new Binary('<svg xmlns="http://www.w3.org/2000/svg" width="16000" viewBox="0 0 1600000 16000"/>', 'image/svg+xml', 'svg'));
     }
 
     #[Test]
@@ -109,7 +112,7 @@ class SvgAvifHeicDecodeTest extends TestCase
             new ServiceLocator([]),
             new \Imagine\Imagick\Imagine(),
             new MimeTypes(),
-            new SourceLimits(),
+            new SourceLimits(formats: self::FORMATS),
         );
 
         foreach ([new Binary($svg, 'image/svg+xml', 'svg'), new FileBinary($this->write($svg), 'image/svg+xml', 'svg')] as $binary) {
@@ -137,7 +140,7 @@ class SvgAvifHeicDecodeTest extends TestCase
             new ServiceLocator([]),
             new \Imagine\Imagick\Imagine(),
             new MimeTypes(),
-            new SourceLimits(),
+            new SourceLimits(formats: self::FORMATS),
         );
     }
 

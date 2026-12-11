@@ -26,6 +26,9 @@ use PHPUnit\Framework\TestCase;
  */
 class SvgHardeningTest extends TestCase
 {
+    /** SVG is an option: the tests that exercise it enable it the way an application does. */
+    private const array FORMATS = ['png', 'webp', 'jpeg', 'svg', 'avif', 'heic'];
+
     private const NS = 'xmlns="http://www.w3.org/2000/svg"';
 
     private static function svg(string $attributes, string $body = ''): string
@@ -57,7 +60,7 @@ class SvgHardeningTest extends TestCase
     public function aSingleCaseVariantIsMeasuredAndRewrittenToLowerCase(): void
     {
         // ImageMagick compares attribute names case-insensitively: the pixel budget must see WIDTH too
-        $limits = new SourceLimits(maxPixels: 1_000_000);
+        $limits = new SourceLimits(maxPixels: 1_000_000, formats: self::FORMATS);
         try {
             $limits->assertAcceptable(new Binary(self::svg('WIDTH="3000" HEIGHT="3000"'), 'image/svg+xml', 'svg'));
             self::fail('3000x3000 exceeds 1,000,000 pixels');
@@ -180,10 +183,10 @@ class SvgHardeningTest extends TestCase
     {
         $xml = self::svg('width="20" height="20"', '<path d="M0 0 L20 20" stroke="black" stroke-width="500"/>');
         $binary = new Binary($xml, 'image/svg+xml', 'svg');
-        self::assertNotNull((new SourceLimits(maxSvgNumber: 1000))->assertAcceptable($binary));
+        self::assertNotNull((new SourceLimits(maxSvgNumber: 1000, formats: self::FORMATS))->assertAcceptable($binary));
 
         $this->expectException(SourceLimitExceededException::class);
-        (new SourceLimits(maxSvgNumber: 100))->assertAcceptable($binary);
+        (new SourceLimits(maxSvgNumber: 100, formats: self::FORMATS))->assertAcceptable($binary);
     }
 
     #[Test]
