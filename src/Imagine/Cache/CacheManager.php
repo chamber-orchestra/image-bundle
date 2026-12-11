@@ -151,7 +151,10 @@ class CacheManager
 
         foreach (\array_keys($this->filterConfig->all()) as $filter) {
             $prefix = $this->getPrefix($path, $filter);
-            $this->getResolver($filter, null)->remove($prefix);
+            // A signed ?resolver=other request stores its variant in that resolver, so clear every registered one.
+            foreach ($this->resolvers as $resolver) {
+                $resolver->remove($prefix);
+            }
         }
     }
 

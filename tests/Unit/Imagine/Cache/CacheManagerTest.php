@@ -211,6 +211,26 @@ class CacheManagerTest extends TestCase
     }
 
     #[Test]
+    public function removeAlsoClearsVariantsStoredInNonDefaultResolvers(): void
+    {
+        $default = $this->createMock(ResolverInterface::class);
+        $other = $this->createMock(ResolverInterface::class);
+
+        $this->filterConfig->method('all')->willReturn(['thumb' => []]);
+        $this->filterConfig->method('get')->willReturn(['resolver' => 'default', 'secret' => 'test-secret']);
+        $this->signer->method('getSignedPrefix')->willReturn('Ab3xK9_z');
+
+        $default->expects($this->once())->method('remove')->with('Ab3xK9_z');
+        $other->expects($this->once())->method('remove')->with('Ab3xK9_z');
+
+        $manager = $this->makeManager();
+        $manager->addResolver($default, 'default');
+        $manager->addResolver($other, 'other');
+
+        $manager->remove('scores/moonlight_sonata.jpg');
+    }
+
+    #[Test]
     public function getPathReturnsOutputPathFromConfig(): void
     {
         $this->filterConfig->method('get')->willReturn(['resolver' => 'default', 'secret' => 'test-secret']);
