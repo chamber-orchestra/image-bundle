@@ -1,5 +1,6 @@
 {# @var app \Symfony\Bridge\Twig\AppVariable #}
-{% macro attributes(attr) -%}
+{# a macro does not see the variables of the template that calls it: the domain and the parameters of the translation of `title` and `placeholder` are its own arguments (the default domain when omitted) #}
+{% macro attributes(attr, translation_domain = null, attr_translation_parameters = {}) -%}
     {%- for attrname, attrvalue in attr -%}
         {{- ' ' -}}
         {%- if attrname in ['placeholder', 'title'] -%}
@@ -12,7 +13,7 @@
     {%- endfor -%}
 {%- endmacro -%}
 
-{%- macro fit(src, width, height, attr, picture_attr = {}) -%}
+{%- macro fit(src, width, height, attr = {}, picture_attr = {}) -%}
     {# add support of ChamberOrchestra\FileBundle\Model\File #}
     {%- set src = src.uri|default(src) -%}
     {%- set attr = attr|default({})|merge({width: attr.width|default(width), height: attr.height|default(height), style: 'height: auto', loading: 'lazy', decoding: 'async'}) -%}
@@ -35,7 +36,7 @@
     </picture>
 {%- endmacro -%}
 
-{%- macro fill(src, width, height, attr, picture_attr = {}) -%}
+{%- macro fill(src, width, height, attr = {}, picture_attr = {}) -%}
     {# add support of ChamberOrchestra\FileBundle\Model\File #}
     {%- set src = src.uri|default(src) -%}
     {%- set attr = attr|default({})|merge({width: attr.width|default(width), height: attr.height|default(height), style: 'height: auto', loading: 'lazy', decoding: 'async'}) -%}
