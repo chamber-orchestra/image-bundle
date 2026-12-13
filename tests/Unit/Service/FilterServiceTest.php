@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Service;
 
 use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
+use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\CacheManager;
 use ChamberOrchestra\ImageBundle\Imagine\Data\DataManager;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
@@ -57,6 +58,22 @@ class FilterServiceTest extends TestCase
                 'post_processors' => [],
             ],
         ]);
+    }
+
+    #[Test]
+    public function aRefusedSourceIsNeitherQueuedNorReturnedWhenAsync(): void
+    {
+        $this->cacheManager->method('getPath')->willReturn('cache/a.gif');
+        $this->cacheManager->method('isStored')->willReturn(false);
+        $this->dataManager->method('find')->willThrowException(new UnsupportedSourceFormatException('Source image format is not allowed.'));
+
+        $messageBus = $this->createMock(MessageBusInterface::class);
+        $messageBus->expects($this->never())->method('dispatch');
+
+        $service = new FilterService($this->dataManager, $this->filterManager, $this->cacheManager, $this->filterConfig, $messageBus);
+
+        $this->expectException(UnsupportedSourceFormatException::class);
+        $service->processImage('a.gif', 'async_filter', []);
     }
 
     #[Test]

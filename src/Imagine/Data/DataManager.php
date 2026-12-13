@@ -15,24 +15,15 @@ use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
 use ChamberOrchestra\ImageBundle\Binary\BinaryMimeTypeGuesser;
 use ChamberOrchestra\ImageBundle\Binary\Loader\LoaderInterface;
 use ChamberOrchestra\ImageBundle\Exception\NotLoadableException;
+use ChamberOrchestra\ImageBundle\Exception\SourceLimitExceededException;
+use ChamberOrchestra\ImageBundle\Exception\UnsupportedSourceFormatException;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
+use ChamberOrchestra\ImageBundle\Imagine\Filter\SourceLimits;
 use ChamberOrchestra\ImageBundle\Model\Binary;
 use Symfony\Component\Mime\MimeTypesInterface;
 
 class DataManager
 {
-    private const array ALLOWED_MIME_TYPES = [
-        'image/jpeg',
-        'image/jpg',
-        'image/png',
-        'image/gif',
-        'image/webp',
-        'image/avif',
-        'image/tiff',
-        'image/bmp',
-        'image/x-ms-bmp',
-    ];
-
     private ?string $globalDefaultImage = null;
     /**
      * @var LoaderInterface[]
@@ -44,6 +35,7 @@ class DataManager
         private readonly FilterConfiguration $filterConfig,
         private readonly BinaryMimeTypeGuesser $contentGuesser,
         ?string $globalDefaultImage = null,
+        private readonly SourceLimits $sourceLimits = new SourceLimits(),
     ) {
         $this->globalDefaultImage = $globalDefaultImage;
     }
@@ -89,6 +81,8 @@ class DataManager
      * Retrieves an image with the given filter applied.
      *
      * @throws NotLoadableException
+     * @throws UnsupportedSourceFormatException
+     * @throws SourceLimitExceededException
      */
     public function find(string $filter, string $path): BinaryInterface
     {
@@ -112,8 +106,13 @@ class DataManager
             );
         }
 
-        if (!\in_array($binary->getMimeType(), self::ALLOWED_MIME_TYPES, true)) {
-            throw new NotLoadableException(\sprintf('The source "%s" has an unsupported MIME type: %s.', $path, $binary->getMimeType()));
+        // The single source policy (formats from the content, resource limits) runs here, before anything is dispatched or
+        // returned to a client; FilterManager repeats it for direct callers.
+        $svg = $this->sourceLimits->assertAcceptable($binary);
+
+        // an SVG is only ever passed on (served, queued, decoded) as the validated document
+        if (null !== $svg) {
+            return new Binary($svg, 'image/svg+xml', 'svg');
         }
 
         return $binary;
