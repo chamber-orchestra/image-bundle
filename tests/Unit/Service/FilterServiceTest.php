@@ -333,4 +333,83 @@ class FilterServiceTest extends TestCase
 
         self::assertSame('/media/cache/a.jpg', $service->getProcessedImageUrl('a.jpg', 'thumbnail', []));
     }
+
+    #[Test]
+    public function readyPreviewCostsOneLookupAndNoDownloadOrDispatch(): void
+    {
+        $this->cacheManager->method('getPath')->willReturn('cache/a.jpg');
+        $this->cacheManager->expects($this->once())->method('resolveIfStored')->with('cache/a.jpg', 'async_filter', null)->willReturn('/media/cache/a.jpg');
+        $this->cacheManager->expects($this->never())->method('isStored');
+        $this->cacheManager->expects($this->never())->method('getBrowserPath');
+        $this->cacheManager->expects($this->never())->method('store');
+        $this->dataManager->expects($this->never())->method('find');
+        $messageBus = $this->createMock(MessageBusInterface::class);
+        $messageBus->expects($this->never())->method('dispatch');
+
+        $service = new FilterService($this->dataManager, $this->filterManager, $this->cacheManager, $this->filterConfig, $messageBus);
+        $result = $service->processImage('a.jpg', 'async_filter', []);
+
+        self::assertFalse($result->async);
+        self::assertSame('/media/cache/a.jpg', $result->url);
+    }
+
+    #[Test]
+    public function readyPreviewStillRejectsUnsafePath(): void
+    {
+        $this->cacheManager->method('getPath')->willReturn('cache/a.jpg');
+        $this->cacheManager->method('resolveIfStored')->willReturn('/media/cache/a.jpg');
+
+        $service = new FilterService($this->dataManager, $this->filterManager, $this->cacheManager, $this->filterConfig);
+
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class);
+        $service->processImage('../etc/a.jpg', 'thumbnail', []);
+    }
+
+    #[Test]
+    public function syncMissChecksOnceBeforeTheLockAndOnceUnderIt(): void
+    {
+        $this->cacheManager->method('getPath')->willReturn('cache/a.jpg');
+        $this->cacheManager->expects($this->exactly(2))->method('resolveIfStored')->willReturn(null);
+        $this->cacheManager->expects($this->never())->method('isStored');
+        $this->cacheManager->expects($this->once())->method('store');
+        $this->cacheManager->method('getBrowserPath')->willReturn('/media/cache/a.jpg');
+        $this->dataManager->method('find')->willReturn($this->createMock(BinaryInterface::class));
+        $this->filterManager->method('applyFilter')->willReturn($this->createMock(BinaryInterface::class));
+
+        $service = new FilterService($this->dataManager, $this->filterManager, $this->cacheManager, $this->filterConfig);
+
+        self::assertSame('/media/cache/a.jpg', $service->processImage('a.jpg', 'thumbnail', [])->url);
+    }
+
+    #[Test]
+    public function asyncMissChecksOnceAndDispatches(): void
+    {
+        $this->cacheManager->method('getPath')->willReturn('cache/a.jpg');
+        $this->cacheManager->expects($this->once())->method('resolveIfStored')->willReturn(null);
+        $this->dataManager->method('find')->willReturn($this->createMock(BinaryInterface::class));
+        $messageBus = $this->createMock(MessageBusInterface::class);
+        $messageBus->expects($this->once())->method('dispatch')->willReturn(new Envelope(new \stdClass()));
+
+        $service = new FilterService($this->dataManager, $this->filterManager, $this->cacheManager, $this->filterConfig, $messageBus);
+
+        self::assertTrue($service->processImage('a.jpg', 'async_filter', [])->async);
+    }
+
+    #[Test]
+    public function previewPublishedBetweenPreCheckAndLockIsReusedOnSyncMiss(): void
+    {
+        $this->cacheManager->method('getPath')->willReturn('cache/a.jpg');
+        $this->cacheManager->expects($this->exactly(2))->method('resolveIfStored')->willReturnOnConsecutiveCalls(null, '/media/cache/a.jpg');
+        $this->cacheManager->expects($this->never())->method('store');
+        $this->dataManager->expects($this->never())->method('find');
+        $lock = $this->createMock(SharedLockInterface::class);
+        $lock->expects($this->once())->method('acquire')->with(true)->willReturn(true);
+        $lock->expects($this->once())->method('release');
+        $lockFactory = $this->createMock(LockFactory::class);
+        $lockFactory->method('createLock')->willReturn($lock);
+
+        $service = new FilterService($this->dataManager, $this->filterManager, $this->cacheManager, $this->filterConfig, null, $lockFactory);
+
+        self::assertSame('/media/cache/a.jpg', $service->processImage('a.jpg', 'thumbnail', [])->url);
+    }
 }

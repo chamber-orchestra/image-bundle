@@ -260,6 +260,30 @@ class S3ResolverTest extends TestCase
         self::assertSame('https://cdn.orchestra.example.com/images/cache/scores/photo.jpg', $url);
     }
 
+    #[Test]
+    public function resolveIfStoredReturnsUrlWithExactlyOneExistenceCheck(): void
+    {
+        $this->client->expects($this->once())->method('doesObjectExist')
+            ->with('rehearsal-recordings', 'media/scores/ready.jpg')
+            ->willReturn(true);
+
+        $resolver = new S3Resolver($this->client, 'rehearsal-recordings', 'https://cdn.orchestra.example.com', 'media');
+
+        self::assertSame('https://cdn.orchestra.example.com/media/scores/ready.jpg', $resolver->resolveIfStored('scores/ready.jpg', 'thumbnail'));
+        self::assertSame([], $this->s3Calls, 'no download or other SDK call besides the one existence check');
+    }
+
+    #[Test]
+    public function resolveIfStoredReturnsNullWithExactlyOneExistenceCheck(): void
+    {
+        $this->client->expects($this->once())->method('doesObjectExist')
+            ->with('rehearsal-recordings', 'media/scores/absent.jpg')
+            ->willReturn(false);
+
+        self::assertNull($this->makeResolver()->resolveIfStored('scores/absent.jpg', 'thumbnail'));
+        self::assertSame([], $this->s3Calls);
+    }
+
     private function makeResolver(): S3Resolver
     {
         return new S3Resolver($this->client, 'rehearsal-recordings', null, 'media');

@@ -11,16 +11,27 @@ declare(strict_types=1);
 
 namespace Tests\Integrational\Cache;
 
+use Aws\S3\S3Client;
+use ChamberOrchestra\ImageBundle\Binary\BinaryInterface;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\CacheManager;
+use ChamberOrchestra\ImageBundle\Imagine\Cache\Resolver\CacheResolver;
+use ChamberOrchestra\ImageBundle\Imagine\Cache\Resolver\S3Resolver;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\Resolver\WebPathResolver;
 use ChamberOrchestra\ImageBundle\Imagine\Cache\Signer;
+use ChamberOrchestra\ImageBundle\Imagine\Data\DataManager;
 use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterConfiguration;
+use ChamberOrchestra\ImageBundle\Imagine\Filter\FilterManager;
+use ChamberOrchestra\ImageBundle\Message\ProcessImageMessage;
 use ChamberOrchestra\ImageBundle\Model\Binary;
+use ChamberOrchestra\ImageBundle\Service\FilterService;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouterInterface;
 
@@ -32,6 +43,7 @@ class CacheManagerIntegrationTest extends TestCase
     private CacheManager $cacheManager;
     private FilterConfiguration $filterConfig;
     private RouterInterface $router;
+    private FilterManager $filterManager;
 
     protected function setUp(): void
     {
@@ -202,5 +214,125 @@ class CacheManagerIntegrationTest extends TestCase
         $this->expectException(NotFoundHttpException::class);
 
         $this->cacheManager->resolve('../etc/passwd', 'aria');
+    }
+
+    /**
+     * FilterService over the real CacheManager + CacheResolver(ArrayAdapter) + S3Resolver; S3 is a counting mock.
+     *
+     * @param \Closure(string): bool $exists answers doesObjectExist for an object key
+     *
+     * @return array{FilterService, ArrayAdapter, MessageBusInterface&\PHPUnit\Framework\MockObject\MockObject, \stdClass, DataManager&\PHPUnit\Framework\MockObject\MockObject}
+     */
+    private function s3Stack(\Closure $exists, bool $async): array
+    {
+        $counter = new \stdClass();
+        $counter->exists = 0;
+        $counter->other = 0;
+
+        $client = $this->createMock(S3Client::class);
+        $client->method('doesObjectExist')->willReturnCallback(static function (string $bucket, string $key) use ($exists, $counter): bool {
+            ++$counter->exists;
+
+            return $exists($key);
+        });
+        $client->method('__call')->willReturnCallback(static function (string $name) use ($counter): \Aws\Result {
+            ++$counter->other;
+
+            return new \Aws\Result([]);
+        });
+
+        $config = new FilterConfiguration(['aria' => [
+            'resolver' => 's3', 'loader' => 'default', 'secret' => 'aria-secret-key-2024',
+            'async' => $async, 'exposed' => true, 'processors' => [], 'post_processors' => [],
+        ]]);
+        $urlCache = new ArrayAdapter();
+        $manager = new CacheManager($config, $this->router, new Signer());
+        $manager->addResolver(new CacheResolver($urlCache, new S3Resolver($client, 'bucket', 'https://cdn.example.com', 'media')), 's3');
+
+        $dataManager = $this->createMock(DataManager::class);
+        $bus = $this->createMock(MessageBusInterface::class);
+        $this->filterManager = $this->createMock(FilterManager::class);
+
+        return [new FilterService($dataManager, $this->filterManager, $manager, $config, $bus), $urlCache, $bus, $counter, $dataManager];
+    }
+
+    #[Test]
+    public function readyS3PreviewWithEmptyUrlCacheCostsOneExistenceCheck(): void
+    {
+        [$service, , $bus, $counter, $dataManager] = $this->s3Stack(static fn (): bool => true, true);
+        $dataManager->expects(self::never())->method('find');
+        $bus->expects(self::never())->method('dispatch');
+
+        $result = $service->processImage('scores/concerto.jpg', 'aria', []);
+
+        self::assertStringStartsWith('https://cdn.example.com/media/', (string) $result->url);
+        self::assertSame(1, $counter->exists, 'was 2 (isStored + getBrowserPath) before');
+        self::assertSame(0, $counter->other, 'no download or other SDK call');
+    }
+
+    #[Test]
+    public function readyS3PreviewWithWarmUrlCacheCostsNoS3Call(): void
+    {
+        [$service, , , $counter] = $this->s3Stack(static fn (): bool => true, true);
+
+        $first = $service->processImage('scores/concerto.jpg', 'aria', []);
+        $second = $service->processImage('scores/concerto.jpg', 'aria', []);
+
+        self::assertSame($first->url, $second->url);
+        self::assertSame(1, $counter->exists);
+    }
+
+    #[Test]
+    public function asyncS3MissChecksOnceAndDispatches(): void
+    {
+        [$service, , $bus, $counter, $dataManager] = $this->s3Stack(static fn (): bool => false, true);
+        $dataManager->method('find')->willReturn($this->createMock(BinaryInterface::class));
+        $bus->expects(self::once())->method('dispatch')->with(self::isInstanceOf(ProcessImageMessage::class))->willReturn(new Envelope(new \stdClass()));
+
+        $result = $service->processImage('scores/concerto.jpg', 'aria', []);
+
+        self::assertTrue($result->async);
+        self::assertSame(1, $counter->exists);
+    }
+
+    #[Test]
+    public function syncS3MissChecksOncePreLockAndOnceUnderLock(): void
+    {
+        $stored = false;
+        [$service, , , $counter, $dataManager] = $this->s3Stack(static function () use (&$stored): bool {
+            return $stored;
+        }, false);
+        $binary = $this->createMock(BinaryInterface::class);
+        $dataManager->method('find')->willReturn($binary);
+        $this->filterManager->method('applyFilter')->willReturnCallback(static function () use (&$stored, $binary): BinaryInterface {
+            $stored = true;
+
+            return $binary;
+        });
+        $binary->method('getContent')->willReturn('x');
+        $binary->method('getMimeType')->willReturn('image/jpeg');
+        $this->router->method('generate')->willReturn('/fallback');
+
+        $service->processImage('scores/concerto.jpg', 'aria', []);
+
+        // pre-lock check + re-check under the lock + final URL resolution after the upload (was 4 before)
+        self::assertSame(3, $counter->exists);
+        self::assertSame(1, $counter->other, 'one putObject');
+    }
+
+    #[Test]
+    public function previewPublishedBetweenPreCheckAndLockIsNotRegenerated(): void
+    {
+        $calls = 0;
+        [$service, , , $counter, $dataManager] = $this->s3Stack(static function () use (&$calls): bool {
+            return ++$calls > 1;
+        }, false);
+        $dataManager->expects(self::never())->method('find');
+
+        $result = $service->processImage('scores/concerto.jpg', 'aria', []);
+
+        self::assertStringStartsWith('https://cdn.example.com/media/', (string) $result->url);
+        self::assertSame(2, $counter->exists);
+        self::assertSame(0, $counter->other, 'nothing uploaded');
     }
 }

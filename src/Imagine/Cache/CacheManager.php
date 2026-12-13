@@ -126,7 +126,7 @@ class CacheManager
         return $this->getResolver($filter, $resolver)->resolve($path, $filter);
     }
 
-    private static function assertSafePath(string $path): void
+    public static function assertSafePath(string $path): void
     {
         // Normalize backslashes for cross-platform safety
         $normalized = \str_replace('\\', '/', $path);

@@ -43,8 +43,12 @@ readonly class FilterService
     {
         $cachePath = $this->cacheManager->getPath($path, $config, $filter, $resolver);
 
-        if ($this->cacheManager->isStored($cachePath, $filter, $resolver)) {
-            return FilterResult::resolved($this->cacheManager->getBrowserPath($path, $filter, $config, $resolver));
+        // One existence lookup for a ready preview (was isStored() + getBrowserPath(): two S3 requests on a cold URL cache).
+        $url = $this->cacheManager->resolveIfStored($cachePath, $filter, $resolver);
+        if (null !== $url) {
+            CacheManager::assertSafePath(\ltrim($path, '/'));
+
+            return FilterResult::resolved($url);
         }
 
         if ($this->isAsync($filter) && null !== $this->messageBus) {
@@ -57,7 +61,8 @@ readonly class FilterService
             return FilterResult::deferred($binary);
         }
 
-        return FilterResult::resolved($this->getProcessedImageUrl($path, $filter, $config, $resolver));
+        // The miss is already established above: go straight to the lock (re-checked once it is held).
+        return FilterResult::resolved($this->generateUnderLock($path, $filter, $config, $resolver, $cachePath));
     }
 
     /**
@@ -72,6 +77,14 @@ readonly class FilterService
             return $url;
         }
 
+        return $this->generateUnderLock($path, $filter, $config, $resolver, $cachePath);
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function generateUnderLock(string $path, string $filter, array $config, ?string $resolver, string $cachePath): string
+    {
         // One generation per cache key across processes: the lock covers generation and publication,
         // and the cache is checked again once the lock is held (another process may have finished).
         $lock = $this->lockFactory?->createLock(
